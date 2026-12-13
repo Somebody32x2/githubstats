@@ -41,10 +41,7 @@
                 <input id="token" name="token" type="password" required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="token-help token-error" enterkeyhint="go">
                 <button type="button" class="btn ghost reveal" id="reveal" aria-pressed="false" aria-label="Show token">Show</button>
               </div>
-              <p id="token-help" class="hint">Read-only is enough. Make one that expires tomorrow:
-                <a id="make-public" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">public activity only</a>
-                or <a id="make-private" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">including private repositories</a>.
-              </p>
+              <p id="token-help" class="hint"><a id="make-token" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Make a token here</a>: it opens pre-filled with read-only access and expires tomorrow. Pick <em>All repositories</em> to include your private ones. Private repositories in organizations (class repos too) need a <a id="make-classic" href="https://github.com/settings/tokens/new" target="_blank" rel="noopener">classic token</a> with the repo scope; give it the shortest expiry, since that scope can also write.</p>
               <p id="token-error" class="error" role="alert"></p>
             </div>
             <div class="field">

@@ -36,20 +36,26 @@ function show(name: keyof typeof views) {
 
 // ---- Connect ---------------------------------------------------------------------------
 
-function tokenLinks() {
+function tokenLink() {
   const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
-  const base = new URLSearchParams({
+  // Repository access ("All repositories") can't be pre-filled; GitHub's form asks for it.
+  const params = new URLSearchParams({
     name: `github-stats ${stamp}`,
     description: 'Read-only token for the github-stats page. Safe to delete after use.',
     expires_in: '1',
+    // Commits in private repositories come from their history, which is Contents.
+    contents: 'read',
+    pull_requests: 'read',
+    issues: 'read',
+    discussions: 'read',
   });
-  $<HTMLAnchorElement>('#make-public').href = `https://github.com/settings/personal-access-tokens/new?${base}`;
-  // Repository access must still be set to "All repositories" on GitHub's form.
-  const priv = new URLSearchParams(base);
-  priv.set('pull_requests', 'read');
-  priv.set('issues', 'read');
-  priv.set('discussions', 'read');
-  $<HTMLAnchorElement>('#make-private').href = `https://github.com/settings/personal-access-tokens/new?${priv}`;
+  $<HTMLAnchorElement>('#make-token').href = `https://github.com/settings/personal-access-tokens/new?${params}`;
+  // A fine-grained token covers one account or organization; class and work
+  // organizations need a classic token, which has no read-only private scope.
+  $<HTMLAnchorElement>('#make-classic').href = `https://github.com/settings/tokens/new?${new URLSearchParams({
+    description: `github-stats ${stamp}`,
+    scopes: 'repo,read:org',
+  })}`;
 }
 
 function setError(message: string) {
@@ -275,7 +281,7 @@ function drawPreview() {
 // ---- Start -----------------------------------------------------------------------------
 
 initTooltips();
-tokenLinks();
+tokenLink();
 const params = new URLSearchParams(location.search);
 loginInput.value = params.get('user') ?? '';
 const GROUPS: ViewState['granularity'][] = ['auto', 'week', 'month', 'quarter', 'year'];

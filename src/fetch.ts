@@ -33,9 +33,10 @@ const LIMITS = {
   repos: 2000,
   starred: 5000,
   forksPerRepo: 500,
+  privateCommitsPerRepo: 5000,
 };
 
-const PROFILE_BASE = `login name url bio company location createdAt avatarUrl(size: 160) followers { totalCount } following { totalCount }`;
+const PROFILE_BASE = `id login name url bio company location createdAt avatarUrl(size: 160) followers { totalCount } following { totalCount }`;
 
 /**
  * Each of these is asked for under its own `user` alias. A fine-grained token refuses
@@ -59,6 +60,7 @@ interface Count {
 }
 
 interface RawProfile {
+  id: string;
   login: string;
   name: string | null;
   url: string;
@@ -83,7 +85,7 @@ interface RawExtras {
   starred: { starredRepositories: Count } | null;
 }
 
-type Step = 'profile' | 'years' | 'reviews' | 'prs' | 'issues' | 'comments' | 'discussions' | 'repos' | 'stars' | 'starred';
+type Step = 'profile' | 'years' | 'private' | 'reviews' | 'prs' | 'issues' | 'comments' | 'discussions' | 'repos' | 'stars' | 'starred';
 
 const STEP_LABELS: Record<Step, string> = {
   profile: 'Profile',
@@ -96,6 +98,7 @@ const STEP_LABELS: Record<Step, string> = {
   repos: 'Repositories and languages',
   stars: 'Stars and forks received',
   starred: 'Repositories you starred',
+  private: 'Commits in private repositories',
 };
 
 export async function collect(opts: CollectOptions): Promise<Snapshot> {
@@ -202,15 +205,36 @@ export async function collect(opts: CollectOptions): Promise<Snapshot> {
     );
   });
 
-  const received = await part('stars', { stars: [], forks: [] }, () =>
-    fetchStarsAndForks(client, repos.map((r) => r.raw), notes, (done, total) => update('stars', { done, total })),
-  );
+  const [received, privateCommits] = await Promise.all([
+    part('stars', { stars: [], forks: [] }, () =>
+      fetchStarsAndForks(client, repos.map((r) => r.raw), notes, (done, total) => update('stars', { done, total })),
+    ),
+    // Only the account's own token can open its private repositories.
+    viewerIsUser
+      ? part('private', [], () =>
+          fetchPrivateCommits(
+            client,
+            raw,
+            repos.filter((r) => r.repo.isPrivate).map((r) => r.repo.name),
+            new Set(yearData?.commitDays.map((c) => c.repo)),
+            notes,
+            (done, total) => update('private', { done, total }),
+          ),
+        )
+      : Promise.resolve([]).finally(() => update('private', { state: 'done' })),
+  ]);
 
   const yearTotals = yearData?.totals ?? [];
+  // GitHub counts these commits only as "restricted"; move them over to commits.
+  for (const y of yearTotals) {
+    const found = privateCommits.filter((c) => c.date.startsWith(String(y.year))).reduce((s, c) => s + c.count, 0);
+    y.commits += found;
+    y.restricted = Math.max(0, y.restricted - found);
+  }
   const restricted = yearTotals.reduce((sum, y) => sum + y.restricted, 0);
   if (restricted > 0) {
     notes.push(
-      `${restricted.toLocaleString()} contributions are in private repositories this token cannot read. They count in the calendar and totals but have no detail.`,
+      `${restricted.toLocaleString()} contributions are in private repositories GitHub won't describe to this token, usually organization or other people's repositories, or ones the account has since lost access to. GitHub shares only their count, so they show as "Private" in the totals.`,
     );
   }
 
@@ -221,7 +245,7 @@ export async function collect(opts: CollectOptions): Promise<Snapshot> {
     profile,
     calendar: yearData?.calendar ?? [],
     years: yearTotals,
-    commitDays: yearData?.commitDays ?? [],
+    commitDays: [...(yearData?.commitDays ?? []), ...privateCommits].sort((a, b) => a.date.localeCompare(b.date)),
     reviews,
     prs,
     issues,
@@ -233,6 +257,89 @@ export async function collect(opts: CollectOptions): Promise<Snapshot> {
     notes,
     api: { requests: client.requests, pointsUsed: client.pointsUsed, remaining: client.remaining, resetAt: client.resetAt },
   };
+}
+
+// ---------------------------------------------------------------------------------------
+// Private repositories. The contribution graph gives no detail for them, whatever the
+// token (it counts them as "restricted"), but a token that can read a repository can
+// read its history. Default branch only, authored by this account: the graph's rules.
+
+interface RawCommit {
+  authoredDate: string;
+}
+
+type HistoryData = {
+  repository: { defaultBranchRef: { target: { history?: Connection<RawCommit> } | null } | null } | null;
+};
+
+async function fetchPrivateCommits(
+  client: Client,
+  user: RawProfile,
+  ownedPrivate: string[],
+  alreadyCounted: Set<string>,
+  notes: string[],
+  onPage: OnPage,
+): Promise<CommitDay[]> {
+  // Repositories the token can't open come back as null nodes.
+  type Node = { nameWithOwner: string } | null;
+  const contributed = await paginate<Node, UserConn<Node, 'repositoriesContributedTo'>>(client, {
+    query: `query($login: String!, $first: Int!, $after: String) { user(login: $login) {
+      repositoriesContributedTo(first: $first, after: $after, privacy: PRIVATE, includeUserRepositories: true, contributionTypes: [COMMIT]) {
+        totalCount pageInfo { hasNextPage endCursor } nodes { nameWithOwner }
+      }
+    } }`,
+    variables: { login: user.login },
+    pick: (d) => d.user?.repositoriesContributedTo,
+    maxItems: 1000,
+  });
+  const hiddenRepos = contributed.items.filter((r) => !r).length;
+  const visible = contributed.items.flatMap((r) => (r ? [r.nameWithOwner] : []));
+  const names = [...new Set([...ownedPrivate, ...visible])].filter((n) => !alreadyCounted.has(n));
+  if (hiddenRepos) {
+    notes.push(
+      `${plural(hiddenRepos, 'private repository', 'private repositories')} you committed to can't be opened with this token (a fine-grained token covers one account or organization). A classic token with the repo scope reads them.`,
+    );
+  }
+  onPage(0, names.length);
+
+  const out: CommitDay[] = [];
+  const refused: string[] = [];
+  let reason = '';
+  let done = 0;
+  await Promise.all(
+    names.map(async (name) => {
+      const [owner, repo] = name.split('/');
+      try {
+        const res = await paginate<RawCommit, HistoryData>(client, {
+          query: `query($owner: String!, $name: String!, $author: ID!, $first: Int!, $after: String) {
+            repository(owner: $owner, name: $name) { defaultBranchRef { target { ... on Commit {
+              history(first: $first, after: $after, author: { id: $author }) { totalCount pageInfo { hasNextPage endCursor } nodes { authoredDate } }
+            } } } }
+          }`,
+          variables: { owner, name: repo, author: user.id },
+          pick: (d) => d.repository?.defaultBranchRef?.target?.history,
+          maxItems: LIMITS.privateCommitsPerRepo,
+        });
+        const perDay = new Map<string, number>();
+        for (const c of res.items) {
+          const day = localDate(c.authoredDate);
+          perDay.set(day, (perDay.get(day) ?? 0) + 1);
+        }
+        for (const [date, count] of perDay) out.push({ date, repo: name, count });
+      } catch (err) {
+        if (err instanceof GitHubError && (err.kind === 'aborted' || err.kind === 'auth' || err.kind === 'rate')) throw err;
+        refused.push(name);
+        reason = (err as Error).message;
+      }
+      onPage(++done, names.length);
+    }),
+  );
+  if (refused.length) {
+    notes.push(
+      `Commits in ${plural(refused.length, 'private repository', 'private repositories')} could not be read (${reason}). A fine-grained token needs Contents: read on them, and only covers one account or organization; a classic token with the repo scope covers all.`,
+    );
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------

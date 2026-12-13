@@ -30,9 +30,11 @@ The address bar keeps the view, so a link opens the same way: `?user=octocat&ran
 
 GitHub's GraphQL API needs a token even for public data. A short-lived read-only one is enough:
 
-- **Public activity only:** [create a fine-grained token](https://github.com/settings/personal-access-tokens/new?name=github-stats&description=Read-only+token+for+github-stats&expires_in=1) with no extra permissions. Tokens always include read access to public repositories.
-- **Including private repositories:** same, but choose *All repositories* and give *Pull requests*, *Issues* and *Discussions* read access. The page's own links pre-fill all of this and set the token to expire the next day.
+- [Make a fine-grained token](https://github.com/settings/personal-access-tokens/new?name=github-stats&description=Read-only+token+for+github-stats&expires_in=1&contents=read&pull_requests=read&issues=read&discussions=read): the link pre-fills read-only *Contents*, *Pull requests*, *Issues* and *Discussions* access and a one-day expiry. Choose *All repositories* to include your private ones; leave it on public repositories otherwise.
+- Private repositories in organizations (work, class) need a [classic token](https://github.com/settings/tokens/new?description=github-stats&scopes=repo,read:org) with the `repo` scope, since a fine-grained token covers only one account or organization. `repo` can also write, so give it the shortest expiry.
 - A classic token with no scopes also works for public data.
+
+GitHub's contribution graph never describes private repositories, whatever the token: it reports their contributions as one bare count. For commits, the page works around that by reading the history of every private repository the token can open (your commits on the default branch, the graph's own rule). What it can't open, plus private pull requests, issues and reviews, stays as "Private" in the per-year chart.
 
 The token stays in memory and is gone when you close the tab. Ticking *Keep the token in this tab* puts it in `sessionStorage`, which the browser clears when the tab closes.
 
@@ -43,7 +45,7 @@ You can also look at someone else's public activity by typing their username.
 GitHub's API decides what can be counted:
 
 - Commit counts come from the contribution graph, which counts commits to a repository's default branch made with an email linked to the account.
-- Private contributions the token cannot read show up as totals only ("Private" in the per-year chart).
+- Private contributions GitHub won't describe show up as totals only (see above).
 - Since July 2026 GitHub shows who starred a repository only to its admins and collaborators, so star history comes from GitHub's weekly star counts (per day, not per person). Fine-grained tokens get it without extra permissions.
 - Very large histories are capped so a load stays within the hourly API allowance: the newest 5,000 PRs and issues, 10,000 comments, the first 500 forks per repository. The page says when a cap was hit.
 - Followers over time is not available: GitHub does not record when someone followed you.
