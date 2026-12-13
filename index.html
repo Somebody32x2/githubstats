@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <!--csp-->
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <meta name="referrer" content="no-referrer">
+    <title>github-stats · your whole GitHub history, charted</title>
+    <meta name="description" content="Pull requests, stars, reviews, comments and commits from the day you joined GitHub, charted over time with the numbers behind them. Runs in your browser with a read-only token.">
+    <meta name="theme-color" content="#eef0f3" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#0c0e11" media="(prefers-color-scheme: dark)">
+    <meta property="og:title" content="github-stats">
+    <meta property="og:description" content="Your whole GitHub history, charted. Runs in your browser with a read-only token.">
+    <meta property="og:type" content="website">
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="site-head">
+      <div class="wrap head-inner">
+        <a class="brand" href="./" aria-label="github-stats, start page">
+          <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><rect x="1" y="12" width="5" height="9" rx="1.5"/><rect x="8.5" y="6" width="5" height="15" rx="1.5"/><rect x="16" y="1" width="5" height="20" rx="1.5"/></svg>
+          github-stats
+        </a>
+        <a class="head-link" href="https://github.com/Somebody32x2/githubstats" target="_blank" rel="noopener">Source</a>
+      </div>
+    </header>
+
+    <main id="main">
+      <section id="connect" class="connect wrap" aria-labelledby="connect-h">
+        <div class="connect-copy">
+          <h1 id="connect-h">Your whole GitHub history, charted</h1>
+          <p class="lede">Pull requests, stars, reviews, comments and commits from the day you joined, per week or per year, with the numbers behind each chart. The page runs in this tab. Your token goes to api.github.com and nowhere else.</p>
+
+          <form id="token-form" class="token-form" novalidate>
+            <div class="field">
+              <label for="token">Access token</label>
+              <div class="secret">
+                <input id="token" name="token" type="password" required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="token-help token-error" enterkeyhint="go">
+                <button type="button" class="btn ghost reveal" id="reveal" aria-pressed="false" aria-label="Show token">Show</button>
+              </div>
+              <p id="token-help" class="hint">Read-only is enough. Make one that expires tomorrow:
+                <a id="make-public" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">public activity only</a>
+                or <a id="make-private" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">including private repositories</a>.
+              </p>
+              <p id="token-error" class="error" role="alert"></p>
+            </div>
+            <div class="field">
+              <label for="login">Username <span class="optional">optional</span></label>
+              <input id="login" name="login" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="login-help" placeholder="octocat">
+              <p id="login-help" class="hint">Leave it empty to see the token's own account. Anyone else's public activity works too.</p>
+            </div>
+            <label class="check"><input type="checkbox" id="remember" name="remember"> Keep the token in this tab until I close it</label>
+            <div class="actions">
+              <button type="submit" class="btn primary">Load my stats</button>
+              <button type="button" class="btn ghost" id="sample">See sample data</button>
+              <label class="btn ghost file">Open a saved snapshot<input type="file" id="open-file" accept="application/json,.json"></label>
+            </div>
+          </form>
+
+          <ul class="promises">
+            <li><strong>Read-only.</strong> A token without write permissions cannot change anything on your account.</li>
+            <li><strong>No server.</strong> This is a static page; the browser talks to GitHub directly.</li>
+            <li><strong>Nothing kept.</strong> Close the tab and the token is gone, unless you ticked the box.</li>
+          </ul>
+        </div>
+        <figure class="preview" aria-hidden="true">
+          <div class="preview-card" id="preview"></div>
+        </figure>
+      </section>
+
+      <section id="loading" class="loading wrap" aria-labelledby="loading-h" hidden>
+        <h1 id="loading-h">Reading your history</h1>
+        <p class="lede" id="loading-sub">GitHub answers in pages of 100, so a long history takes a minute.</p>
+        <div class="progress-shell" aria-hidden="true"><div class="progress-bar" id="progress-bar"></div></div>
+        <ol class="steps" id="steps" aria-live="polite"></ol>
+        <button type="button" class="btn ghost" id="stop">Stop</button>
+      </section>
+
+      <section id="dashboard" hidden></section>
+    </main>
+
+    <footer class="site-foot">
+      <div class="wrap">
+        <p>Made with GitHub's GraphQL API. Not affiliated with GitHub. MIT licence.</p>
+      </div>
+    </footer>
+  </body>
+</html>

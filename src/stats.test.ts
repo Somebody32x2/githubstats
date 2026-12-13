@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest';
+import { addDays, bucketKey, bucketRange } from './dates';
+import { countByBucket, histogram, MERGE_BINS, rangeFor, streaks } from './stats';
+
+const days = (from: string, counts: number[]) => counts.map((count, i) => ({ date: addDays(from, i), count }));
+
+describe('streaks', () => {
+  it('runs across a year boundary and a leap day', () => {
+    const cal = days('2023-12-30', [1, 1, 1, 1, 0]);
+    expect(streaks(cal).longest).toEqual({ length: 4, start: '2023-12-30', end: '2024-01-02' });
+    const leap = days('2024-02-28', [2, 3, 1]);
+    expect(streaks(leap).longest.length).toBe(3);
+  });
+
+  it('keeps the current streak alive when today has nothing yet', () => {
+    const cal = days('2024-05-01', [0, 3, 1, 4, 0]);
+    expect(streaks(cal).current).toEqual({ length: 3, start: '2024-05-02', end: '2024-05-04' });
+  });
+
+  it('ends the current streak after a full empty day', () => {
+    const cal = days('2024-05-01', [1, 1, 0, 0]);
+    expect(streaks(cal).current.length).toBe(0);
+    expect(streaks(cal).longest.length).toBe(2);
+  });
+});
+
+describe('buckets', () => {
+  it('starts weeks on Sunday and spans the range without gaps', () => {
+    expect(bucketKey('2024-01-03', 'week')).toBe('2023-12-31');
+    expect(bucketRange('2023-12-31', '2024-01-14', 'week')).toEqual(['2023-12-31', '2024-01-07', '2024-01-14']);
+    expect(bucketRange('2023-11-15', '2024-02-01', 'month')).toEqual(['2023-11', '2023-12', '2024-01', '2024-02']);
+    expect(bucketRange('2023-11-15', '2024-04-01', 'quarter')).toEqual(['2023-Q4', '2024-Q1', '2024-Q2']);
+  });
+
+  it('counts only items inside the range', () => {
+    const items = ['2023-12-31', '2024-01-01', '2024-01-31', '2024-02-01'];
+    const out = countByBucket(items, (d) => d, { from: '2024-01-01', to: '2024-01-31' }, 'month');
+    expect(out).toEqual([2]);
+  });
+
+  it('clamps a year range to the last known day', () => {
+    expect(rangeFor('2026', '2019-03-14', '2026-06-01')).toEqual({ from: '2026-01-01', to: '2026-06-01' });
+    expect(rangeFor('365', '2019-03-14', '2024-12-31').from).toBe('2024-01-02');
+  });
+});
+
+describe('histogram', () => {
+  it('puts values past the last bound in the open-ended bin', () => {
+    const hour = 3_600_000;
+    const out = histogram([0, 2 * hour, 100 * 24 * hour], MERGE_BINS);
+    expect(out[0]).toBe(1);
+    expect(out[1]).toBe(1);
+    expect(out.at(-1)).toBe(1);
+  });
+});

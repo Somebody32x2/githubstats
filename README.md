@@ -1,0 +1,68 @@
+# github-stats
+
+Your whole GitHub history, charted: pull requests, stars, reviews, comments and commits from the day you joined, with the numbers behind each chart.
+
+**Open it: https://samuelshuster.com/githubstats/** · [see it with sample data](https://samuelshuster.com/githubstats/?sample)
+
+It is a static page. Your browser talks to `api.github.com` directly; there is no server in between, nothing is logged, and the page's Content-Security-Policy only allows requests to GitHub's API.
+
+## What it shows
+
+Pick a range (all time, the last 12 months, or any single year) and a grouping (week, month, quarter, year). Every chart and number follows it.
+
+| Section | Charts | Numbers |
+|---|---|---|
+| Overview | | Contributions, commits, PRs, reviews, issues, comments, stars earned and given, lines changed, active days, longest and current streak, busiest day, median time to merge, repositories, forks |
+| Calendar | Contribution heatmap, contributions per year by kind | Streaks, active days, weekend share, average per day |
+| Activity | Commits, PRs, reviews, issues and comments per period, stacked, with a running total | Exact values in a data table |
+| Pull requests | Opened per period by outcome (merged, closed, open), time to merge, size, lines added and deleted | Merge rate, median merge time and size, files, commits, comments and reviews per PR, share to other people's repos, largest PR, fastest merge |
+| Stars | Stars and forks earned per period with a running total, stars per top repository over time, stars you gave | Most-starred repositories, languages of what you starred |
+| Conversation | Comments and reviews per period, issues by outcome | Reactions, approvals, change requests, issue close rate and time, where you comment and review |
+| Rhythm | Hour × weekday punch card (your time zone), weekday and month-of-year totals | Peak hour, share after midnight, busiest weekday and month |
+| Repositories | Languages by bytes, commits by repository, repositories created | Sortable table of every repository you own |
+| Year by year | | Every metric per year |
+
+Hover any chart for exact values. Save the loaded data as a JSON snapshot and open it later without a token.
+
+The address bar keeps the view, so a link opens the same way: `?user=octocat&range=2025&group=month` pre-fills the username and picks the range and grouping (`range` is `all`, `365` or a year; `group` is `week`, `month`, `quarter` or `year`). `?sample` opens the sample data.
+
+## The token
+
+GitHub's GraphQL API needs a token even for public data. A short-lived read-only one is enough:
+
+- **Public activity only:** [create a fine-grained token](https://github.com/settings/personal-access-tokens/new?name=github-stats&description=Read-only+token+for+github-stats&expires_in=1) with no extra permissions. Tokens always include read access to public repositories.
+- **Including private repositories:** same, but choose *All repositories* and give *Pull requests*, *Issues* and *Discussions* read access. The page's own links pre-fill all of this and set the token to expire the next day.
+- A classic token with no scopes also works for public data.
+
+The token stays in memory and is gone when you close the tab. Ticking *Keep the token in this tab* puts it in `sessionStorage`, which the browser clears when the tab closes.
+
+You can also look at someone else's public activity by typing their username.
+
+## Limits
+
+GitHub's API decides what can be counted:
+
+- Commit counts come from the contribution graph, which counts commits to a repository's default branch made with an email linked to the account.
+- Private contributions the token cannot read show up as totals only ("Private" in the per-year chart).
+- Since July 2026 GitHub shows who starred a repository only to its admins and collaborators, so star history comes from GitHub's weekly star counts (per day, not per person). Fine-grained tokens get it without extra permissions.
+- Very large histories are capped so a load stays within the hourly API allowance: the newest 5,000 PRs and issues, 10,000 comments, the first 500 forks per repository. The page says when a cap was hit.
+- Followers over time is not available: GitHub does not record when someone followed you.
+
+A typical account loads in 10 to 60 seconds and uses a few hundred of the 5,000 hourly rate-limit points.
+
+## Run it locally
+
+```sh
+npm install
+npm run dev      # http://localhost:5173/githubstats/
+npm test         # unit tests for the date and statistics code
+npm run build    # static files in dist/ (BASE_PATH=/ to host at a root)
+```
+
+## Deploying
+
+The `Dockerfile` builds the page with Node and serves `dist/` with nginx. On samuelshuster.com it runs as a Coolify app routed at `/githubstats`, which rebuilds on every push to `main`. Any static host works too: `BASE_PATH=/ npm run build` and upload `dist/`.
+
+## Licence
+
+MIT

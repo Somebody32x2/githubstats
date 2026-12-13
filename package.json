@@ -1,0 +1,24 @@
+{
+  "name": "github-stats",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "See your complete GitHub activity over time. Runs in your browser; your token never leaves it.",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "check": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist-mono": "^5.3.1",
+    "@fontsource-variable/mona-sans": "^5.3.1"
+  }
+}
