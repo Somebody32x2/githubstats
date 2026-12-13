@@ -185,8 +185,8 @@ $('#stop').addEventListener('click', () => controller?.abort());
 
 // ---- Commit history: a separate, optional phase ----------------------------------------
 
-/** Below this the read just runs; above it the page asks first. */
-const ASK_ABOVE = { requests: 60, seconds: 20 };
+/** A read that needs less than this share of what the token has left this hour just runs. */
+const AUTO_SHARE = 0.2;
 
 const panel = $('#history-panel');
 let plan: HistoryPlan | null = null;
@@ -221,11 +221,12 @@ function offerHistory(next: HistoryPlan) {
   if (!snapshot || next.repos.length === 0) return;
   plan = next;
   const est = estimateHistory(next);
-  if (est.requests <= ASK_ABOVE.requests && est.seconds <= ASK_ABOVE.seconds) {
+  // Each history request costs one point, so requests and the allowance compare directly.
+  const left = snapshot.api.remaining;
+  if (left !== null && est.requests < left * AUTO_SHARE) {
     void runHistory();
     return;
   }
-  const left = snapshot.api.remaining;
   const share = left ? ` That is ${pct(est.requests, left)} of the ${num(left)} requests this token has left this hour.` : '';
   const over =
     left !== null && est.requests > left

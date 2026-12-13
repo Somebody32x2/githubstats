@@ -53,7 +53,7 @@ GitHub's API decides what can be counted:
 
 A typical account loads in 10 to 60 seconds and uses a few hundred of the 5,000 hourly rate-limit points.
 
-Commit times and private commits need one more pass: reading each repository's history, one request per 100 of your commits there. The dashboard appears first; a small read just runs, and a large one shows its estimate (requests, time, share of what the token has left this hour) and lets you read it in the background or skip it. A run stopped by you or by the hourly limit keeps what it read and can resume.
+Commit times and private commits need one more pass: reading each repository's history, one request per 100 of your commits there. The dashboard appears first. A read that needs less than 20% of what the token has left this hour just runs in the background; a larger one shows its estimate (requests, time, share of what the token has left this hour) and lets you read it in the background or skip it. A run stopped by you or by the hourly limit keeps what it read and can resume.
 
 ## Run it locally
 
