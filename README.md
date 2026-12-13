@@ -28,11 +28,11 @@ The address bar keeps the view, so a link opens the same way: `?user=octocat&ran
 
 ## The token
 
-GitHub's GraphQL API needs a token even for public data. A short-lived read-only one is enough:
+GitHub's GraphQL API needs a token even for public data.
 
-- [Make a fine-grained token](https://github.com/settings/personal-access-tokens/new?name=github-stats&description=Read-only+token+for+github-stats&expires_in=1&contents=read&pull_requests=read&issues=read&discussions=read): the link pre-fills read-only *Contents*, *Pull requests*, *Issues* and *Discussions* access and a one-day expiry. Choose *All repositories* to include your private ones; leave it on public repositories otherwise.
-- Private repositories in organizations (work, class) need a [classic token](https://github.com/settings/tokens/new?description=github-stats&scopes=repo,read:org) with the `repo` scope, since a fine-grained token covers only one account or organization. `repo` can also write, so give it the shortest expiry.
-- A classic token with no scopes also works for public data.
+- **Everything, private and organization repositories included:** [make a classic token](https://github.com/settings/tokens/new?description=github-stats&scopes=repo,read:org) with the `repo` and `read:org` scopes (the link ticks them). Set a 7-day expiry and delete it afterwards: `repo` could also write, though the page only reads.
+- **Why not fine-grained:** a fine-grained token covers a single account or organization, so it can't see your own private repositories and your organizations' at once. One with *Contents*, *Pull requests* and *Issues* read access still works for a single owner.
+- **Public data only:** a classic token with no scopes.
 
 GitHub's contribution graph never describes private repositories, whatever the token: it reports their contributions as one bare count. For commits, the page works around that by reading the history of every private repository the token can open (your commits on the default branch, the graph's own rule). What it can't open, plus private pull requests, issues and reviews, stays as "Private" in the per-year chart.
 

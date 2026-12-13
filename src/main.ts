@@ -36,23 +36,15 @@ function show(name: keyof typeof views) {
 
 // ---- Connect ---------------------------------------------------------------------------
 
+/**
+ * A classic token: a fine-grained one covers a single account or organization, so it
+ * can't see your own private repositories and your organizations' at once. Classic
+ * tokens have no read-only private scope; the page only ever reads with it. Their
+ * form can't be pre-filled with an expiry, so the hint asks for one.
+ */
 function tokenLink() {
   const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
-  // Repository access ("All repositories") can't be pre-filled; GitHub's form asks for it.
-  const params = new URLSearchParams({
-    name: `github-stats ${stamp}`,
-    description: 'Read-only token for the github-stats page. Safe to delete after use.',
-    expires_in: '1',
-    // Commits in private repositories come from their history, which is Contents.
-    contents: 'read',
-    pull_requests: 'read',
-    issues: 'read',
-    discussions: 'read',
-  });
-  $<HTMLAnchorElement>('#make-token').href = `https://github.com/settings/personal-access-tokens/new?${params}`;
-  // A fine-grained token covers one account or organization; class and work
-  // organizations need a classic token, which has no read-only private scope.
-  $<HTMLAnchorElement>('#make-classic').href = `https://github.com/settings/tokens/new?${new URLSearchParams({
+  $<HTMLAnchorElement>('#make-token').href = `https://github.com/settings/tokens/new?${new URLSearchParams({
     description: `github-stats ${stamp}`,
     scopes: 'repo,read:org',
   })}`;

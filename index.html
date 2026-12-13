@@ -7,11 +7,11 @@
     <meta name="color-scheme" content="light dark">
     <meta name="referrer" content="no-referrer">
     <title>github-stats · your whole GitHub history, charted</title>
-    <meta name="description" content="Pull requests, stars, reviews, comments and commits from the day you joined GitHub, charted over time with the numbers behind them. Runs in your browser with a read-only token.">
+    <meta name="description" content="Pull requests, stars, reviews, comments and commits from the day you joined GitHub, charted over time with the numbers behind them. Runs in your browser; your token goes only to GitHub.">
     <meta name="theme-color" content="#eef0f3" media="(prefers-color-scheme: light)">
     <meta name="theme-color" content="#0c0e11" media="(prefers-color-scheme: dark)">
     <meta property="og:title" content="github-stats">
-    <meta property="og:description" content="Your whole GitHub history, charted. Runs in your browser with a read-only token.">
+    <meta property="og:description" content="Your whole GitHub history, charted. Runs in your browser; your token goes only to GitHub.">
     <meta property="og:type" content="website">
     <link rel="icon" href="./favicon.svg" type="image/svg+xml">
     <script type="module" src="/src/main.ts"></script>
@@ -41,7 +41,7 @@
                 <input id="token" name="token" type="password" required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="token-help token-error" enterkeyhint="go">
                 <button type="button" class="btn ghost reveal" id="reveal" aria-pressed="false" aria-label="Show token">Show</button>
               </div>
-              <p id="token-help" class="hint"><a id="make-token" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Make a token here</a>: it opens pre-filled with read-only access and expires tomorrow. Pick <em>All repositories</em> to include your private ones. Private repositories in organizations (class repos too) need a <a id="make-classic" href="https://github.com/settings/tokens/new" target="_blank" rel="noopener">classic token</a> with the repo scope; give it the shortest expiry, since that scope can also write.</p>
+              <p id="token-help" class="hint"><a id="make-token" href="https://github.com/settings/tokens/new" target="_blank" rel="noopener">Make a token here</a>: it opens with the <code>repo</code> and <code>read:org</code> scopes ticked, which reach your private and organization repositories. Set <em>Expiration</em> to 7 days, and delete it when you're done.</p>
               <p id="token-error" class="error" role="alert"></p>
             </div>
             <div class="field">
@@ -58,7 +58,7 @@
           </form>
 
           <ul class="promises">
-            <li><strong>Read-only.</strong> A token without write permissions cannot change anything on your account.</li>
+            <li><strong>Only reads.</strong> The page sends read queries and nothing else; <a href="https://github.com/Somebody32x2/githubstats" target="_blank" rel="noopener">its source is public</a>.</li>
             <li><strong>No server.</strong> This is a static page; the browser talks to GitHub directly.</li>
             <li><strong>Nothing kept.</strong> Close the tab and the token is gone, unless you ticked the box.</li>
           </ul>
