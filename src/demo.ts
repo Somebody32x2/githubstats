@@ -1,5 +1,5 @@
 import { addDays, daysBetween, localDate, today, weekday } from './dates';
-import type { Comment, CommitDay, DayCount, Dated, Issue, PullRequest, Repo, Review, Snapshot, Starred, YearTotals } from './types';
+import type { Comment, CommitDay, DayCount, Dated, Issue, PullRequest, Repo, Review, Snapshot, Starred } from './types';
 
 /**
  * A made-up account, generated the same way every time, so the dashboard can be seen
@@ -83,6 +83,7 @@ export function sampleSnapshot(): Snapshot {
   };
 
   const commitDays: CommitDay[] = [];
+  const commitTimes: string[] = [];
   const prs: PullRequest[] = [];
   const issues: Issue[] = [];
   const reviews: Review[] = [];
@@ -100,8 +101,15 @@ export function sampleSnapshot(): Snapshot {
     const n = poisson(l * 1.6);
     if (n > 0 && liveRepos.length) {
       const first = pick(liveRepos, weights);
-      commitDays.push({ date: day, repo: own(first.name), count: Math.max(1, Math.round(n * 0.7)) });
-      if (n > 3 && liveRepos.length > 1) commitDays.push({ date: day, repo: own(pick(liveRepos).name), count: Math.round(n * 0.3) || 1 });
+      const main = Math.max(1, Math.round(n * 0.7));
+      commitDays.push({ date: day, repo: own(first.name), count: main });
+      let total = main;
+      if (n > 3 && liveRepos.length > 1) {
+        const rest = Math.round(n * 0.3) || 1;
+        commitDays.push({ date: day, repo: own(pick(liveRepos).name), count: rest });
+        total += rest;
+      }
+      for (let k = 0; k < total; k++) commitTimes.push(at(day));
     }
     for (let i = poisson(l * 0.14); i > 0; i--) {
       const ownRepo = rand() < 0.55 && liveRepos.length > 0;
@@ -222,26 +230,11 @@ export function sampleSnapshot(): Snapshot {
   const calendar: DayCount[] = [];
   for (let d = `${joined.slice(0, 4)}-01-01`; d <= end; d = addDays(d, 1)) calendar.push({ date: d, count: perDay.get(d) ?? 0 });
 
-  const years: YearTotals[] = [];
-  for (let y = Number(joined.slice(0, 4)); y <= Number(end.slice(0, 4)); y++) {
-    const inYear = (day: string) => day.startsWith(String(y));
-    years.push({
-      year: y,
-      contributions: calendar.filter((d) => inYear(d.date)).reduce((s, d) => s + d.count, 0),
-      commits: commitDays.filter((c) => inYear(c.date)).reduce((s, c) => s + c.count, 0),
-      prs: prs.filter((x) => inYear(localDate(x.at))).length,
-      issues: issues.filter((x) => inYear(localDate(x.at))).length,
-      reviews: reviews.filter((x) => inYear(localDate(x.at))).length,
-      reposCreated: repos.filter((r) => !r.isFork && inYear(localDate(r.createdAt))).length,
-      restricted: 0,
-    });
-  }
-
   const avatar = `data:image/svg+xml,${encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><rect width="80" height="80" fill="#1f2de6"/><text x="40" y="52" font-family="sans-serif" font-size="34" font-weight="600" fill="#fff" text-anchor="middle">S</text></svg>',
   )}`;
   return {
-    version: 1,
+    version: 2,
     sample: true,
     fetchedAt: new Date().toISOString(),
     viewerIsUser: true,
@@ -268,8 +261,10 @@ export function sampleSnapshot(): Snapshot {
       },
     },
     calendar,
-    years,
     commitDays,
+    commitTimes: commitTimes.sort(),
+    history: { read: repos.length, total: repos.length },
+    reposCreated: repos.filter((r) => !r.isFork).map((r) => ({ at: r.createdAt, repo: r.name })),
     reviews,
     prs,
     issues,

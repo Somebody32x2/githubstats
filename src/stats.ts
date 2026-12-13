@@ -1,5 +1,5 @@
 import { addDays, bucketKey, bucketRange, daysBetween, localDate, weekday, type Granularity } from './dates';
-import type { DayCount, PullRequest, Repo } from './types';
+import type { DayCount, PullRequest, Repo, Snapshot } from './types';
 
 export interface Range {
   /** Inclusive YYYY-MM-DD bounds. */
@@ -195,3 +195,51 @@ export function rangeFor(choice: string, firstDay: string, lastDay: string): Ran
 }
 
 export const dayOf = (item: { at: string }) => localDate(item.at);
+
+export interface YearRow {
+  year: number;
+  /** GitHub's own total: the contribution calendar summed over the year. */
+  contributions: number;
+  commits: number;
+  prs: number;
+  issues: number;
+  reviews: number;
+  reposCreated: number;
+  /**
+   * The part of GitHub's total with no item behind it: contributions in private
+   * repositories the token can't open. Zero when the items add up to more.
+   */
+  hidden: number;
+  /** How far the items exceed GitHub's total (their days fall in your time zone). */
+  extra: number;
+}
+
+/**
+ * Every per-year figure on the page comes from here, so a chart and a table can't
+ * disagree. Items are counted from their lists; GitHub's calendar supplies the total
+ * and whatever it counts that no list explains becomes `hidden`.
+ */
+export function yearRows(snap: Snapshot): YearRow[] {
+  const rows = new Map<number, YearRow>();
+  const row = (day: string) => {
+    const year = Number(day.slice(0, 4));
+    let r = rows.get(year);
+    if (!r) {
+      r = { year, contributions: 0, commits: 0, prs: 0, issues: 0, reviews: 0, reposCreated: 0, hidden: 0, extra: 0 };
+      rows.set(year, r);
+    }
+    return r;
+  };
+  for (const d of snap.calendar) row(d.date).contributions += d.count;
+  for (const c of snap.commitDays) row(c.date).commits += c.count;
+  for (const x of snap.prs) row(dayOf(x)).prs++;
+  for (const x of snap.issues) row(dayOf(x)).issues++;
+  for (const x of snap.reviews) row(dayOf(x)).reviews++;
+  for (const x of snap.reposCreated) row(dayOf(x)).reposCreated++;
+  for (const r of rows.values()) {
+    const items = r.commits + r.prs + r.issues + r.reviews + r.reposCreated;
+    r.hidden = Math.max(0, r.contributions - items);
+    r.extra = Math.max(0, items - r.contributions);
+  }
+  return [...rows.values()].sort((a, b) => a.year - b.year);
+}

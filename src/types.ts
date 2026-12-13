@@ -1,6 +1,6 @@
 /** Everything the dashboard draws, fetched once and kept in memory (or saved as JSON). */
 export interface Snapshot {
-  version: 1;
+  version: 2;
   fetchedAt: string;
   /** True for the built-in sample; the UI labels it on every screen. */
   sample?: boolean;
@@ -9,9 +9,17 @@ export interface Snapshot {
   profile: Profile;
   /** One entry per calendar day GitHub reports, all years. Dates are YYYY-MM-DD. */
   calendar: DayCount[];
-  years: YearTotals[];
-  /** Commits per repository per day. */
+  /** Commits per repository per day, in the viewer's time zone. */
   commitDays: CommitDay[];
+  /** Authored time of every commit read from repository history (not all have one). */
+  commitTimes: string[];
+  /**
+   * Repositories whose history has been read. Until all are, commits in the rest are
+   * the graph's daily counts: no times, and none for private repositories.
+   */
+  history: { read: number; total: number };
+  /** Repositories created by the account, forks excluded. */
+  reposCreated: Dated[];
   reviews: Review[];
   prs: PullRequest[];
   issues: Issue[];
@@ -54,18 +62,6 @@ export interface Profile {
 export interface DayCount {
   date: string;
   count: number;
-}
-
-export interface YearTotals {
-  year: number;
-  contributions: number;
-  commits: number;
-  prs: number;
-  issues: number;
-  reviews: number;
-  reposCreated: number;
-  /** Contributions to private repositories the token cannot see (only counts are visible). */
-  restricted: number;
 }
 
 export interface CommitDay {

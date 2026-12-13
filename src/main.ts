@@ -6,12 +6,13 @@ import { heatmap, initTooltips, timeChart } from './charts';
 import { renderDashboard, type ViewState } from './dashboard';
 import { addDays, bucketLabel, bucketRange, bucketTitle } from './dates';
 import { sampleSnapshot } from './demo';
-import { collect } from './fetch';
-import { num } from './format';
+import { collect, estimateHistory, readHistory, type HistoryPlan } from './fetch';
+import { esc, num, pct, plural } from './format';
 import { countByBucket, dayOf } from './stats';
 import type { Progress, Snapshot } from './types';
 
 const TOKEN_KEY = 'github-stats:token';
+const START_TITLE = document.title;
 
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 
@@ -88,6 +89,7 @@ $('#reveal').addEventListener('click', (e) => {
 });
 
 $('#sample').addEventListener('click', () => {
+  stopHistory();
   token = null;
   snapshot = sampleSnapshot();
   showDashboard();
@@ -99,10 +101,13 @@ $<HTMLInputElement>('#open-file').addEventListener('change', async (e) => {
   input.value = '';
   if (!file) return;
   try {
-    const data = JSON.parse(await file.text()) as Partial<Snapshot>;
-    if (data.version !== 1 || !data.profile || !Array.isArray(data.calendar) || !Array.isArray(data.prs)) {
+    // A saved file can be any version, so `version` is read before trusting the shape.
+    const data = JSON.parse(await file.text()) as Omit<Partial<Snapshot>, 'version'> & { version?: number };
+    if (data.version === 1) throw new Error('it was saved by an older version of this page; load your stats again and save a new one');
+    if (data.version !== 2 || !data.profile || !Array.isArray(data.calendar) || !Array.isArray(data.prs)) {
       throw new Error('not a github-stats snapshot');
     }
+    stopHistory();
     token = null;
     snapshot = data as Snapshot;
     view = { range: 'all', granularity: 'auto' };
@@ -143,11 +148,12 @@ async function load() {
   show('loading');
   $('#loading-h').textContent = login ? `Reading ${login}'s history` : 'Reading your history';
   $('#loading-h').focus();
+  stopHistory();
   controller = new AbortController();
   let pending: Progress[] | null = null;
   let frame = 0;
   try {
-    snapshot = await collect({
+    const result = await collect({
       token,
       login,
       signal: controller.signal,
@@ -159,7 +165,9 @@ async function load() {
         });
       },
     });
+    snapshot = result.snapshot;
     showDashboard();
+    offerHistory(result.plan);
   } catch (err) {
     cancelAnimationFrame(frame);
     show('connect');
@@ -175,13 +183,133 @@ async function load() {
 
 $('#stop').addEventListener('click', () => controller?.abort());
 
+// ---- Commit history: a separate, optional phase ----------------------------------------
+
+/** Below this the read just runs; above it the page asks first. */
+const ASK_ABOVE = { requests: 60, seconds: 20 };
+
+const panel = $('#history-panel');
+let plan: HistoryPlan | null = null;
+let historyCtl: AbortController | null = null;
+
+function stopHistory() {
+  historyCtl?.abort();
+  historyCtl = null;
+  plan = null;
+  panel.hidden = true;
+}
+
+function minutes(seconds: number) {
+  return seconds < 90 ? `${Math.max(5, Math.round(seconds / 5) * 5)} seconds` : `${Math.round(seconds / 60)} minutes`;
+}
+
+function showPanel(html: string, actions: [label: string, run: () => void, primary?: boolean][]) {
+  panel.innerHTML = `<p>${html}</p><div class="hp-actions"></div>`;
+  const row = panel.querySelector('.hp-actions')!;
+  for (const [label, run, primary] of actions) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `btn ${primary ? 'primary' : 'ghost'}`;
+    b.textContent = label;
+    b.addEventListener('click', run);
+    row.append(b);
+  }
+  panel.hidden = false;
+}
+
+function offerHistory(next: HistoryPlan) {
+  if (!snapshot || next.repos.length === 0) return;
+  plan = next;
+  const est = estimateHistory(next);
+  if (est.requests <= ASK_ABOVE.requests && est.seconds <= ASK_ABOVE.seconds) {
+    void runHistory();
+    return;
+  }
+  const left = snapshot.api.remaining;
+  const share = left ? ` That is ${pct(est.requests, left)} of the ${num(left)} requests this token has left this hour.` : '';
+  const over =
+    left !== null && est.requests > left
+      ? ` It will stop at the limit; you can resume after ${snapshot.api.resetAt ? new Date(snapshot.api.resetAt).toLocaleTimeString([], { timeStyle: 'short' }) : 'the hour resets'}.`
+      : '';
+  showPanel(
+    `<strong>Commit times and private commits</strong> come from reading each repository's history: ${plural(next.repos.length, 'repository', 'repositories')}, ${est.atLeast ? 'at least ' : 'about '}${num(est.requests)} requests and ${est.atLeast ? 'at least ' : 'about '}${minutes(est.seconds)}.${share}${over} Until then commits come from GitHub's daily counts, without times.`,
+    [
+      ['Read in background', () => void runHistory(), true],
+      ['Skip', () => (panel.hidden = true)],
+    ],
+  );
+}
+
+async function runHistory() {
+  if (!snapshot || !plan || !token) return;
+  const snap = snapshot;
+  const current = plan;
+  const total = snap.history.total;
+  const remaining = new Map(current.repos.map((r) => [r.name, r]));
+  historyCtl = new AbortController();
+  const ctl = historyCtl;
+  const progress = () =>
+    showPanel(
+      `<strong>Reading commit history</strong> in the background: ${num(snap.history.read)} of ${plural(total, 'repository', 'repositories')}.<span class="hp-bar"><span style="transform:scaleX(${(snap.history.read / total).toFixed(3)})"></span></span>`,
+      [['Stop', () => ctl.abort()]],
+    );
+  progress();
+  try {
+    const done = await readHistory({
+      token,
+      plan: current,
+      signal: ctl.signal,
+      onRepo: ({ repo, days, times }) => {
+        // Only repositories the graph never listed bring days, so nothing is replaced.
+        if (days) snap.commitDays.push(...days);
+        for (const t of times) snap.commitTimes.push(t);
+        snap.history.read++;
+        remaining.delete(repo);
+        progress();
+      },
+    });
+    snap.notes.push(...done.notes);
+    snap.api.requests += done.requests;
+    snap.api.pointsUsed += done.pointsUsed;
+    plan = null;
+    panel.hidden = true;
+  } catch (err) {
+    // Whatever finished is merged; the rest can be read later.
+    plan = { userId: current.userId, repos: [...remaining.values()] };
+    if (err instanceof GitHubError && err.kind === 'rate') {
+      const at = err.resetAt ? new Date(err.resetAt).toLocaleTimeString([], { timeStyle: 'short' }) : 'the hour resets';
+      showPanel(`<strong>Hit the hourly API limit</strong> after ${num(snap.history.read)} of ${plural(total, 'repository', 'repositories')}. Resume after ${at}.`, [
+        ['Resume', () => void runHistory(), true],
+        ['Dismiss', () => (panel.hidden = true)],
+      ]);
+    } else if (err instanceof GitHubError && err.kind === 'aborted') {
+      if (historyCtl === ctl) {
+        showPanel(`<strong>Stopped</strong> after ${num(snap.history.read)} of ${plural(total, 'repository', 'repositories')}.`, [
+          ['Resume', () => void runHistory(), true],
+          ['Dismiss', () => (panel.hidden = true)],
+        ]);
+      }
+    } else {
+      showPanel(`<strong>Commit history stopped:</strong> ${esc((err as Error).message)}`, [
+        ['Try again', () => void runHistory(), true],
+        ['Dismiss', () => (panel.hidden = true)],
+      ]);
+    }
+  } finally {
+    snap.commitDays.sort((a, b) => a.date.localeCompare(b.date));
+    snap.commitTimes.sort();
+    // A new load or reset replaces the snapshot; only redraw the one this run belongs to.
+    if (snapshot === snap) drawDashboard();
+  }
+}
+
 // ---- Dashboard -------------------------------------------------------------------------
 
 function showDashboard() {
   if (!snapshot) return;
   show('dashboard');
   drawDashboard();
-  document.title = `${snapshot.profile.login} · github-stats`;
+  document.title = `${snapshot.profile.login} · GitHub Stats`;
   $('#overview-h').setAttribute('tabindex', '-1');
   $('#overview-h').focus({ preventScroll: true });
 }
@@ -224,13 +352,14 @@ function save() {
 }
 
 function reset() {
+  stopHistory();
   token = null;
   snapshot = null;
   sessionStorage.removeItem(TOKEN_KEY);
   tokenInput.value = '';
   remember.checked = false;
   history.replaceState(null, '', location.pathname);
-  document.title = 'github-stats · your whole GitHub history, charted';
+  document.title = START_TITLE;
   views.dashboard.replaceChildren();
   show('connect');
   tokenInput.focus();

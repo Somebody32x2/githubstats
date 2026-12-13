@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { addDays, bucketKey, bucketRange } from './dates';
-import { countByBucket, histogram, MERGE_BINS, rangeFor, streaks } from './stats';
+import { countByBucket, histogram, MERGE_BINS, rangeFor, streaks, yearRows } from './stats';
+import type { Snapshot } from './types';
 
 const days = (from: string, counts: number[]) => counts.map((count, i) => ({ date: addDays(from, i), count }));
 
@@ -51,5 +52,29 @@ describe('histogram', () => {
     expect(out[0]).toBe(1);
     expect(out[1]).toBe(1);
     expect(out.at(-1)).toBe(1);
+  });
+});
+
+describe('yearRows', () => {
+  const base = {
+    commitDays: [{ date: '2025-03-01', repo: 'a/b', count: 5 }],
+    prs: [{ at: '2025-03-02T12:00:00' }],
+    issues: [{ at: '2025-03-03T12:00:00' }],
+    reviews: [],
+    reposCreated: [{ at: '2025-01-05T12:00:00', repo: 'a/b' }],
+  };
+
+  it('splits GitHub\'s yearly total into items plus a private remainder', () => {
+    const snap = { ...base, calendar: [{ date: '2025-03-01', count: 10 }] } as unknown as Snapshot;
+    const [y] = yearRows(snap);
+    expect(y).toMatchObject({ year: 2025, contributions: 10, commits: 5, prs: 1, issues: 1, reposCreated: 1, hidden: 2, extra: 0 });
+    expect(y.commits + y.prs + y.issues + y.reviews + y.reposCreated + y.hidden).toBe(y.contributions);
+  });
+
+  it('reports items beyond GitHub\'s total instead of a negative remainder', () => {
+    const snap = { ...base, calendar: [{ date: '2025-03-01', count: 6 }] } as unknown as Snapshot;
+    const [y] = yearRows(snap);
+    expect(y.hidden).toBe(0);
+    expect(y.extra).toBe(2);
   });
 });

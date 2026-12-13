@@ -20,6 +20,7 @@ import {
   SIZE_BINS,
   streaks,
   weekdayTotals,
+  yearRows,
   type Range,
 } from './stats';
 import type { Snapshot } from './types';
@@ -67,9 +68,9 @@ export function renderDashboard(root: HTMLElement, snap: Snapshot, state: ViewSt
   const joined = localDate(p.createdAt);
   const start = snap.calendar.find((d) => d.count > 0)?.date ?? joined;
   const firstDay = start < joined ? start : joined;
-  const years = [...new Set(snap.calendar.map((d) => Number(d.date.slice(0, 4))))].sort((a, b) => b - a);
+  const calendarYears = [...new Set(snap.calendar.map((d) => Number(d.date.slice(0, 4))))].sort((a, b) => b - a);
   // A shared link can name a year this account has no data for.
-  if (/^\d{4}$/.test(state.range) && !years.includes(Number(state.range))) state = { ...state, range: 'all' };
+  if (/^\d{4}$/.test(state.range) && !calendarYears.includes(Number(state.range))) state = { ...state, range: 'all' };
   const r: Range = rangeFor(state.range, firstDay, end);
   const g: Granularity = state.granularity === 'auto' ? autoGranularity(r) : state.granularity;
   const keys = bucketRange(r.from, r.to, g);
@@ -89,6 +90,8 @@ export function renderDashboard(root: HTMLElement, snap: Snapshot, state: ViewSt
   const stars = snap.stars.filter((x) => inRange(dayOf(x), r));
   const forks = snap.forks.filter((x) => inRange(dayOf(x), r));
   const starred = snap.starred.filter((x) => inRange(dayOf(x), r));
+  const created = snap.reposCreated.filter((x) => inRange(dayOf(x), r));
+  const commitTimes = snap.commitTimes.filter((t) => inRange(localDate(t), r));
 
   const days = dayStats(cal);
   const allStreaks = streaks(snap.calendar);
@@ -120,7 +123,7 @@ export function renderDashboard(root: HTMLElement, snap: Snapshot, state: ViewSt
   const wd = weekdayTotals(cal);
   const weekend = wd[0] + wd[6];
   const bestWeekday = wd.indexOf(Math.max(...wd));
-  const timestamps = [...prs.map((x) => x.at), ...issues.map((x) => x.at), ...comments.map((x) => x.at), ...reviews.map((x) => x.at)];
+  const timestamps = [...commitTimes, ...prs.map((x) => x.at), ...issues.map((x) => x.at), ...comments.map((x) => x.at), ...reviews.map((x) => x.at)];
   const grid = punchGrid(timestamps);
   const hours = Array.from({ length: 24 }, (_, h) => grid.reduce((s, row) => s + row[h], 0));
   const peakHour = hours.indexOf(Math.max(...hours));
@@ -131,7 +134,7 @@ export function renderDashboard(root: HTMLElement, snap: Snapshot, state: ViewSt
   const rangeOptions = [
     ['all', 'All time'],
     ['365', 'Last 12 months'],
-    ...years.map((y) => [String(y), String(y)]),
+    ...calendarYears.map((y) => [String(y), String(y)]),
   ];
   const granOptions: [ViewState['granularity'], string][] = [
     ['auto', 'Auto'],
@@ -231,7 +234,7 @@ export function renderDashboard(root: HTMLElement, snap: Snapshot, state: ViewSt
       ${kpi('Current streak', plural(allStreaks.current.length, 'day'), allStreaks.current.start ? `since ${formatDay(allStreaks.current.start)}` : 'No contribution today or yesterday', C.good)}
       ${kpi('Busiest day', days.best ? num(days.best.count) : '–', days.best ? formatDay(days.best.date) : '', C.commits)}
       ${kpi('Median time to merge', duration(median(mergeTimes)), mergeTimes.length ? `90% within ${duration(percentile(mergeTimes, 90))}` : '', C.prs)}
-      ${kpi('Repositories', num(p.totals.repos), `${num(snap.repos.filter((x) => inRange(localDate(x.createdAt), r)).length)} created in this range`, C.neutral)}
+      ${kpi('Repositories created', num(created.length), `${num(p.totals.repos)} owned now, forks included`, C.neutral)}
       ${kpi('Forks of your work', num(forks.length), `${num(totalForksNow)} in total now`, C.neutral)}
     </dl>
   </section>`;
@@ -240,7 +243,17 @@ export function renderDashboard(root: HTMLElement, snap: Snapshot, state: ViewSt
   const heatRange: Range = /^\d{4}$/.test(state.range) ? r : { from: rangeFor('365', firstDay, end).from, to: end };
   const heatCounts = new Map(snap.calendar.filter((d) => inRange(d.date, heatRange)).map((d) => [d.date, d.count]));
   const heatTotal = [...heatCounts.values()].reduce((a, b) => a + b, 0);
-  const yearBars = [...snap.years].sort((a, b) => a.year - b.year);
+  const perYear = yearRows(snap);
+  const hiddenTotal = perYear.reduce((s, y) => s + y.hidden, 0);
+  const overYears = perYear.filter((y) => y.extra > 0);
+  const yearSeries: Series[] = [
+    { name: 'Commits', values: perYear.map((y) => y.commits), color: C.commits },
+    { name: 'Pull requests', values: perYear.map((y) => y.prs), color: C.prs },
+    { name: 'Reviews', values: perYear.map((y) => y.reviews), color: C.good },
+    { name: 'Issues', values: perYear.map((y) => y.issues), color: C.issues },
+    { name: 'Repositories created', values: perYear.map((y) => y.reposCreated), color: C.stars },
+    { name: 'Private, no detail', values: perYear.map((y) => y.hidden), color: C.neutral },
+  ];
   const calendar = `
   <section id="calendar" class="block" aria-labelledby="calendar-h">
     <header class="block-head">
@@ -252,41 +265,19 @@ export function renderDashboard(root: HTMLElement, snap: Snapshot, state: ViewSt
         ${plot((el) => heatmap(el, { label: `Contribution calendar, ${heatTotal} contributions`, from: heatRange.from, to: heatRange.to, counts: heatCounts, unit: 'contribution' }), 'heat')}
         <div class="heat-legend" aria-hidden="true">Less <i class="cell l0"></i><i class="cell l1"></i><i class="cell l2"></i><i class="cell l3"></i><i class="cell l4"></i> More</div>
       </article>
-      <article class="card span-8">
+      <article class="card span-12">
         <h3>Contributions per year</h3>
         ${plot((el) =>
           timeChart(el, {
             label: 'Contributions per year',
-            labels: yearBars.map((y) => String(y.year)),
-            titles: yearBars.map((y) => String(y.year)),
-            series: [
-              { name: 'Commits', values: yearBars.map((y) => y.commits), color: C.commits },
-              { name: 'Pull requests', values: yearBars.map((y) => y.prs), color: C.prs },
-              { name: 'Reviews', values: yearBars.map((y) => y.reviews), color: C.good },
-              { name: 'Issues', values: yearBars.map((y) => y.issues), color: C.issues },
-              { name: 'Private (no detail)', values: yearBars.map((y) => y.restricted), color: C.neutral },
-            ],
-            height: 220,
+            labels: perYear.map((y) => String(y.year)),
+            titles: perYear.map((y) => String(y.year)),
+            series: yearSeries,
+            height: 240,
+            extra: (i) => `<span class="sum">GitHub's count<b>${num(perYear[i].contributions)}</b></span>`,
           }),
         )}
-        ${legend([
-          { name: 'Commits', color: C.commits },
-          { name: 'Pull requests', color: C.prs },
-          { name: 'Reviews', color: C.good },
-          { name: 'Issues', color: C.issues },
-          { name: 'Private', color: C.neutral },
-        ])}
-      </article>
-      <article class="card span-4">
-        <h3>Streaks and days</h3>
-        <dl class="stats">
-          <div><dt>Longest streak ever</dt><dd>${plural(allStreaks.longest.length, 'day')}<small>${allStreaks.longest.start ? formatSpan(allStreaks.longest.start, allStreaks.longest.end!) : ''}</small></dd></div>
-          <div><dt>Current streak</dt><dd>${plural(allStreaks.current.length, 'day')}</dd></div>
-          <div><dt>Active days in range</dt><dd>${num(days.active)}<small>${pct(days.active, days.days)}</small></dd></div>
-          <div><dt>Most active weekday</dt><dd>${contribTotal ? ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][bestWeekday] : '–'}</dd></div>
-          <div><dt>Weekend share</dt><dd>${pct(weekend, contribTotal)}</dd></div>
-          <div><dt>Average per day</dt><dd>${days.days ? dec(contribTotal / days.days) : '–'}</dd></div>
-        </dl>
+        ${legend(yearSeries.map((s) => ({ name: s.name, color: s.color, value: num(s.values.reduce((a, b) => a + b, 0)) })))}
       </article>
     </div>
   </section>`;
@@ -585,7 +576,7 @@ export function renderDashboard(root: HTMLElement, snap: Snapshot, state: ViewSt
   <section id="rhythm" class="block" aria-labelledby="rhythm-h">
     <header class="block-head">
       <h2 id="rhythm-h">When you work</h2>
-      <p>Days come from the contribution calendar. Hours come from ${plural(timestamps.length, 'timestamped event')} (pull requests, issues, comments, reviews), shown in your time zone, ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}.</p>
+      <p>Hours come from ${plural(timestamps.length, 'timestamped event')}: ${num(commitTimes.length)} commits plus pull requests, issues, comments and reviews, in your time zone, ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}. Weekdays and months come from the contribution calendar.</p>
     </header>
     <div class="grid">
       <article class="card span-8">
@@ -628,7 +619,7 @@ export function renderDashboard(root: HTMLElement, snap: Snapshot, state: ViewSt
   const commitRank = rank(commits, (c) => c.repo, (c) => c.count).slice(0, 10);
   // Repositories are created rarely, so per-year bars read better than mostly-empty weeks.
   const repoYears = bucketRange(r.from, r.to, 'year');
-  const reposCreated = countByBucket(snap.repos, (x) => localDate(x.createdAt), r, 'year');
+  const reposCreated = countByBucket(snap.reposCreated, dayOf, r, 'year');
   const repoRows = [...snap.repos].sort((a, b) => b.stars - a.stars || (b.pushedAt ?? '').localeCompare(a.pushedAt ?? ''));
   const repositories = `
   <section id="repositories" class="block" aria-labelledby="repos-h">
@@ -646,7 +637,7 @@ export function renderDashboard(root: HTMLElement, snap: Snapshot, state: ViewSt
         ${hbars(commitRank.map((x) => ({ label: short(x.name), title: x.name, value: x.total, href: `https://github.com/${x.name}`, color: C.commits })))}
       </article>
       <article class="card span-6">
-        <h3>Repositories created per year</h3>
+        <h3>Repositories created per year, forks not counted</h3>
         ${plot((el) => timeChart(el, { label: 'Repositories created per year', labels: repoYears, titles: repoYears, series: [{ name: 'Created', values: reposCreated, color: C.neutral }], height: 220 }))}
       </article>
       <article class="card span-12">
@@ -685,30 +676,28 @@ export function renderDashboard(root: HTMLElement, snap: Snapshot, state: ViewSt
   </section>`;
 
   // ---- Year by year -------------------------------------------------------------------
-  const yearRows = [...snap.years]
-    .sort((a, b) => b.year - a.year)
-    .map((y) => {
-      const yr: Range = { from: `${y.year}-01-01`, to: `${y.year}-12-31` };
-      const ycal = snap.calendar.filter((d) => inRange(d.date, yr));
-      const yd = dayStats(ycal);
-      const inYear = (x: { at: string }) => inRange(dayOf(x), yr);
-      return [
-        String(y.year),
-        y.contributions,
-        y.commits,
-        y.prs,
-        snap.prs.filter((x) => x.state === 'MERGED' && inYear(x)).length,
-        y.reviews,
-        y.issues,
-        snap.comments.filter(inYear).length,
-        snap.stars.filter(inYear).length,
-        snap.starred.filter(inYear).length,
-        y.reposCreated,
-        yd.active,
-        streaks(ycal).longest.length,
-      ];
-    });
-  const yearHead = ['Year', 'Contributions', 'Commits', 'PRs', 'Merged', 'Reviews', 'Issues', 'Comments', 'Stars earned', 'Stars given', 'Repos created', 'Active days', 'Longest streak'];
+  const yearTable = [...perYear].reverse().map((y) => {
+    const yr: Range = { from: `${y.year}-01-01`, to: `${y.year}-12-31` };
+    const ycal = snap.calendar.filter((d) => inRange(d.date, yr));
+    const inYear = (x: { at: string }) => inRange(dayOf(x), yr);
+    return [
+      String(y.year),
+      y.contributions,
+      y.commits,
+      y.prs,
+      snap.prs.filter((x) => x.state === 'MERGED' && inYear(x)).length,
+      y.reviews,
+      y.issues,
+      y.reposCreated,
+      y.hidden,
+      snap.comments.filter(inYear).length,
+      snap.stars.filter(inYear).length,
+      snap.starred.filter(inYear).length,
+      dayStats(ycal).active,
+      streaks(ycal).longest.length,
+    ];
+  });
+  const yearHead = ['Year', 'Contributions', 'Commits', 'PRs', 'Merged', 'Reviews', 'Issues', 'Repos created', 'Private, no detail', 'Comments', 'Stars earned', 'Stars given', 'Active days', 'Longest streak'];
   const yearSection = `
   <section id="years" class="block" aria-labelledby="years-h">
     <header class="block-head">
@@ -720,7 +709,7 @@ export function renderDashboard(root: HTMLElement, snap: Snapshot, state: ViewSt
         <table class="num-table">
           <caption id="years-caption" class="vh">Totals per year</caption>
           <thead><tr>${yearHead.map((h) => `<th scope="col">${h}</th>`).join('')}</tr></thead>
-          <tbody>${yearRows
+          <tbody>${yearTable
             .map((row) => `<tr>${row.map((c, i) => (i === 0 ? `<th scope="row">${c}</th>` : `<td>${num(Number(c))}</td>`)).join('')}</tr>`)
             .join('')}</tbody>
         </table>
@@ -736,7 +725,9 @@ export function renderDashboard(root: HTMLElement, snap: Snapshot, state: ViewSt
       ${snap.sample ? '<li><strong>This is sample data</strong> for a made-up account, so you can see the dashboard before using a token.</li>' : ''}
       <li>Read from GitHub on ${new Date(snap.fetchedAt).toLocaleString()}${snap.sample ? '' : ` with ${plural(snap.api.requests, 'request')}${snap.api.pointsUsed ? ` and ${plural(snap.api.pointsUsed, 'rate-limit point')}` : ''}`}.</li>
       ${snap.viewerIsUser ? '<li>The token belongs to this account, so private activity it can read is included.</li>' : '<li>The token belongs to another account, so only public activity is shown.</li>'}
-      <li>Commit counts come from the contribution graph: commits to a repository's default branch, or to its gh-pages branch, made with an email linked to the account.</li>
+      ${snap.history.read < snap.history.total ? `<li><strong>Commit history read for ${num(snap.history.read)} of ${plural(snap.history.total, 'repository', 'repositories')}.</strong> Commits in the rest come from GitHub's daily counts: no times in "When you work", and none for private repositories, which stay in "Private, no detail". Reload to read them.</li>` : ''}
+      <li>Commits are GitHub's own daily counts from the contribution graph. Private repositories, which the graph never itemises, are counted from their history: your commits on the default branch, made with an email linked to the account. Commit times in "When you work" also come from history.</li>
+      <li>Contributions per year is GitHub's own count. The commits, pull requests, issues, reviews and new repositories behind it are counted from their lists; whatever GitHub counts beyond those is in private repositories this token can't open${hiddenTotal ? `: ${plural(hiddenTotal, 'contribution')} so far, shown as "Private, no detail"` : ''}.${overYears.length ? ` In ${overYears.map((y) => y.year).join(', ')} the lists hold ${plural(overYears.reduce((s, y) => s + y.extra, 0), 'item')} more than GitHub counted: items its calendar leaves out or places in the neighbouring year.` : ''}</li>
       ${snap.notes.map((n) => `<li>${esc(n)}</li>`).join('')}
     </ul>
   </section>`;

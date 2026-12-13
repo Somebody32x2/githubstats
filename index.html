@@ -6,23 +6,51 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light dark">
     <meta name="referrer" content="no-referrer">
-    <title>github-stats · your whole GitHub history, charted</title>
-    <meta name="description" content="Pull requests, stars, reviews, comments and commits from the day you joined GitHub, charted over time with the numbers behind them. Runs in your browser; your token goes only to GitHub.">
+    <title>GitHub Stats: your commits, pull requests and stars over time</title>
+    <meta name="description" content="See your whole GitHub history charted: commits, pull requests, stars, reviews, comments and languages per week, month or year, with streaks, merge times and per-year totals. Free, runs in your browser.">
+    <link rel="canonical" href="https://samuelshuster.com/githubstats/">
+    <meta name="robots" content="index, follow, max-image-preview:large">
+    <meta name="author" content="Samuel Shuster">
     <meta name="theme-color" content="#eef0f3" media="(prefers-color-scheme: light)">
     <meta name="theme-color" content="#0c0e11" media="(prefers-color-scheme: dark)">
-    <meta property="og:title" content="github-stats">
-    <meta property="og:description" content="Your whole GitHub history, charted. Runs in your browser; your token goes only to GitHub.">
     <meta property="og:type" content="website">
+    <meta property="og:site_name" content="samuelshuster.com">
+    <meta property="og:url" content="https://samuelshuster.com/githubstats/">
+    <meta property="og:title" content="GitHub Stats: your whole GitHub history, charted">
+    <meta property="og:description" content="Commits, pull requests, stars, reviews and comments from the day you joined, charted over time. Free, runs in your browser.">
+    <meta property="og:image" content="https://samuelshuster.com/githubstats/og.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="GitHub Stats start page next to a contribution heatmap and weekly activity chart">
+    <meta name="twitter:card" content="summary_large_image">
     <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "GitHub Stats",
+        "url": "https://samuelshuster.com/githubstats/",
+        "description": "Charts your whole GitHub history: commits, pull requests, stars, reviews, comments and languages over time, with streaks and per-year statistics. Runs in the browser; the access token is sent only to GitHub's API.",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Any",
+        "browserRequirements": "Requires JavaScript",
+        "isAccessibleForFree": true,
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "image": "https://samuelshuster.com/githubstats/og.png",
+        "author": { "@type": "Person", "name": "Samuel Shuster", "url": "https://samuelshuster.com/" },
+        "sameAs": "https://github.com/Somebody32x2/githubstats"
+      }
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
     <header class="site-head">
       <div class="wrap head-inner">
-        <a class="brand" href="./" aria-label="github-stats, start page">
+        <a class="brand" href="./" aria-label="GitHub Stats, start page">
           <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><rect x="1" y="12" width="5" height="9" rx="1.5"/><rect x="8.5" y="6" width="5" height="15" rx="1.5"/><rect x="16" y="1" width="5" height="20" rx="1.5"/></svg>
-          github-stats
+          GitHub Stats
         </a>
         <a class="head-link" href="https://github.com/Somebody32x2/githubstats" target="_blank" rel="noopener">Source</a>
       </div>
@@ -31,8 +59,8 @@
     <main id="main">
       <section id="connect" class="connect wrap" aria-labelledby="connect-h">
         <div class="connect-copy">
-          <h1 id="connect-h">Your whole GitHub history, charted</h1>
-          <p class="lede">Pull requests, stars, reviews, comments and commits from the day you joined, per week or per year, with the numbers behind each chart. The page runs in this tab. Your token goes to api.github.com and nowhere else.</p>
+          <h1 id="connect-h">Your GitHub stats, charted from the day you joined</h1>
+          <p class="lede">Commits, pull requests, stars, reviews and comments per week, month or year, with the numbers behind each chart. The page runs in this tab. Your token goes to api.github.com and nowhere else.</p>
 
           <form id="token-form" class="token-form" novalidate>
             <div class="field">
@@ -76,7 +104,9 @@
         <button type="button" class="btn ghost" id="stop">Stop</button>
       </section>
 
+      <noscript><p class="wrap">GitHub Stats runs in your browser and needs JavaScript to load your data from GitHub.</p></noscript>
       <section id="dashboard" hidden></section>
+      <aside id="history-panel" class="history-panel" role="status" aria-live="polite" hidden></aside>
     </main>
 
     <footer class="site-foot">

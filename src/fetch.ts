@@ -12,7 +12,6 @@ import type {
   Review,
   Snapshot,
   Starred,
-  YearTotals,
 } from './types';
 import { localDate } from './dates';
 import { plural } from './format';
@@ -33,7 +32,7 @@ const LIMITS = {
   repos: 2000,
   starred: 5000,
   forksPerRepo: 500,
-  privateCommitsPerRepo: 5000,
+  commitsPerRepo: 10000,
 };
 
 const PROFILE_BASE = `id login name url bio company location createdAt avatarUrl(size: 160) followers { totalCount } following { totalCount }`;
@@ -85,7 +84,7 @@ interface RawExtras {
   starred: { starredRepositories: Count } | null;
 }
 
-type Step = 'profile' | 'years' | 'private' | 'reviews' | 'prs' | 'issues' | 'comments' | 'discussions' | 'repos' | 'stars' | 'starred';
+type Step = 'profile' | 'years' | 'plan' | 'reviews' | 'prs' | 'issues' | 'comments' | 'discussions' | 'repos' | 'stars' | 'starred';
 
 const STEP_LABELS: Record<Step, string> = {
   profile: 'Profile',
@@ -98,10 +97,10 @@ const STEP_LABELS: Record<Step, string> = {
   repos: 'Repositories and languages',
   stars: 'Stars and forks received',
   starred: 'Repositories you starred',
-  private: 'Commits in private repositories',
+  plan: 'Repositories with your commits',
 };
 
-export async function collect(opts: CollectOptions): Promise<Snapshot> {
+export async function collect(opts: CollectOptions): Promise<{ snapshot: Snapshot; plan: HistoryPlan }> {
   const client = new Client(opts.token, opts.signal);
   const steps = new Map<Step, Progress>(
     (Object.keys(STEP_LABELS) as Step[]).map((step) => [
@@ -205,47 +204,32 @@ export async function collect(opts: CollectOptions): Promise<Snapshot> {
     );
   });
 
-  const [received, privateCommits] = await Promise.all([
+  const graphDays = yearData?.commitDays ?? [];
+  const [received, plan] = await Promise.all([
     part('stars', { stars: [], forks: [] }, () =>
       fetchStarsAndForks(client, repos.map((r) => r.raw), notes, (done, total) => update('stars', { done, total })),
     ),
-    // Only the account's own token can open its private repositories.
-    viewerIsUser
-      ? part('private', [], () =>
-          fetchPrivateCommits(
-            client,
-            raw,
-            repos.filter((r) => r.repo.isPrivate).map((r) => r.repo.name),
-            new Set(yearData?.commitDays.map((c) => c.repo)),
-            notes,
-            (done, total) => update('private', { done, total }),
-          ),
-        )
-      : Promise.resolve([]).finally(() => update('private', { state: 'done' })),
+    part('plan', { userId: raw.id, repos: [] } satisfies HistoryPlan, () =>
+      planHistory(client, raw, graphDays, repos.filter((r) => r.repo.isPrivate && !r.repo.isFork).map((r) => r.repo.name), notes),
+    ),
   ]);
 
-  const yearTotals = yearData?.totals ?? [];
-  // GitHub counts these commits only as "restricted"; move them over to commits.
-  for (const y of yearTotals) {
-    const found = privateCommits.filter((c) => c.date.startsWith(String(y.year))).reduce((s, c) => s + c.count, 0);
-    y.commits += found;
-    y.restricted = Math.max(0, y.restricted - found);
-  }
-  const restricted = yearTotals.reduce((sum, y) => sum + y.restricted, 0);
-  if (restricted > 0) {
-    notes.push(
-      `${restricted.toLocaleString()} contributions are in private repositories GitHub won't describe to this token, usually organization or other people's repositories, or ones the account has since lost access to. GitHub shares only their count, so they show as "Private" in the totals.`,
-    );
-  }
+  // Repositories created: the ones the account owns (not forks), by creation date, plus
+  // ones it created under organizations, which only the contribution graph records.
+  const created = new Map<string, string>();
+  for (const r of repos) if (!r.repo.isFork) created.set(r.repo.name, r.repo.createdAt);
+  for (const c of yearData?.reposCreated ?? []) if (!created.has(c.repo)) created.set(c.repo, c.at);
 
-  return {
-    version: 1,
+  const snapshot: Snapshot = {
+    version: 2,
     fetchedAt: new Date().toISOString(),
     viewerIsUser,
     profile,
     calendar: yearData?.calendar ?? [],
-    years: yearTotals,
-    commitDays: [...(yearData?.commitDays ?? []), ...privateCommits].sort((a, b) => a.date.localeCompare(b.date)),
+    commitDays: graphDays,
+    commitTimes: [],
+    history: { read: 0, total: plan.repos.length },
+    reposCreated: [...created].map(([repo, at]) => ({ repo, at })).sort((a, b) => a.at.localeCompare(b.at)),
     reviews,
     prs,
     issues,
@@ -257,12 +241,46 @@ export async function collect(opts: CollectOptions): Promise<Snapshot> {
     notes,
     api: { requests: client.requests, pointsUsed: client.pointsUsed, remaining: client.remaining, resetAt: client.resetAt },
   };
+  return { snapshot, plan };
 }
 
 // ---------------------------------------------------------------------------------------
-// Private repositories. The contribution graph gives no detail for them, whatever the
-// token (it counts them as "restricted"), but a token that can read a repository can
-// read its history. Default branch only, authored by this account: the graph's rules.
+// Commits from repository history. The contribution graph gives commits per day with
+// no time, and none at all for private repositories (it lumps those into one
+// "restricted" count, whatever the token). A repository's history has both: every
+// commit on the default branch authored by this account, with its time.
+//
+// Where the graph has a repository, its day counts stay: they are GitHub's own and
+// can be higher than an author-filtered history (on one large account 823 against 709),
+// and they always agree with the calendar. History then adds only the times. For the
+// private repositories the graph hides, history supplies the counts too.
+//
+// Reading it costs a request per 100 commits per repository, which for a long history
+// is minutes and a real share of the hourly allowance. So it runs as its own phase:
+// `collect` returns a plan with an estimate, and `readHistory` runs it, reporting each
+// repository as it finishes so the page can merge results and stop at any point.
+
+export interface HistoryPlan {
+  userId: string;
+  /** `commits` is the graph's all-time count; null for private repositories it hides. */
+  repos: { name: string; commits: number | null }[];
+}
+
+/**
+ * Seconds per request with four in flight. Measured at 0.08 s on a small account and
+ * 0.57 s on a very large one (full 100-commit pages, slow queries); this sits between.
+ */
+const SECONDS_PER_REQUEST = 0.3;
+
+export function estimateHistory(plan: HistoryPlan) {
+  const requests = plan.repos.reduce((s, r) => s + Math.max(1, Math.ceil(Math.min(r.commits ?? 0, LIMITS.commitsPerRepo) / 100)), 0);
+  return {
+    requests,
+    seconds: Math.ceil(requests * SECONDS_PER_REQUEST),
+    /** Private repositories' sizes are unknown until read, so the estimate is a floor. */
+    atLeast: plan.repos.some((r) => r.commits === null),
+  };
+}
 
 interface RawCommit {
   authoredDate: string;
@@ -272,14 +290,13 @@ type HistoryData = {
   repository: { defaultBranchRef: { target: { history?: Connection<RawCommit> } | null } | null } | null;
 };
 
-async function fetchPrivateCommits(
+async function planHistory(
   client: Client,
   user: RawProfile,
+  graphDays: CommitDay[],
   ownedPrivate: string[],
-  alreadyCounted: Set<string>,
   notes: string[],
-  onPage: OnPage,
-): Promise<CommitDay[]> {
+): Promise<HistoryPlan> {
   // Repositories the token can't open come back as null nodes.
   type Node = { nameWithOwner: string } | null;
   const contributed = await paginate<Node, UserConn<Node, 'repositoriesContributedTo'>>(client, {
@@ -294,21 +311,46 @@ async function fetchPrivateCommits(
   });
   const hiddenRepos = contributed.items.filter((r) => !r).length;
   const visible = contributed.items.flatMap((r) => (r ? [r.nameWithOwner] : []));
-  const names = [...new Set([...ownedPrivate, ...visible])].filter((n) => !alreadyCounted.has(n));
   if (hiddenRepos) {
     notes.push(
       `${plural(hiddenRepos, 'private repository', 'private repositories')} you committed to can't be opened with this token (a fine-grained token covers one account or organization). A classic token with the repo scope reads them.`,
     );
   }
-  onPage(0, names.length);
+  const graphCounts = new Map<string, number>();
+  for (const c of graphDays) graphCounts.set(c.repo, (graphCounts.get(c.repo) ?? 0) + c.count);
+  const names = [...new Set([...graphCounts.keys(), ...ownedPrivate, ...visible])];
+  return { userId: user.id, repos: names.map((name) => ({ name, commits: graphCounts.get(name) ?? null })) };
+}
 
-  const out: CommitDay[] = [];
+export interface RepoHistory {
+  repo: string;
+  /** Commits per day for a repository the graph doesn't cover; null when it does. */
+  days: CommitDay[] | null;
+  times: string[];
+}
+
+export interface HistoryOptions {
+  token: string;
+  plan: HistoryPlan;
+  signal: AbortSignal;
+  onRepo: (result: RepoHistory) => void;
+}
+
+/**
+ * Reads every planned repository's history. Stops by throwing on abort or when the
+ * hourly allowance runs out; everything reported through `onRepo` so far stays valid.
+ */
+export async function readHistory(opts: HistoryOptions): Promise<{ notes: string[]; requests: number; pointsUsed: number }> {
+  const client = new Client(opts.token, opts.signal);
+  const { plan } = opts;
   const refused: string[] = [];
+  const untimed: string[] = [];
+  let partial = 0;
   let reason = '';
-  let done = 0;
   await Promise.all(
-    names.map(async (name) => {
+    plan.repos.map(async ({ name, commits: graphCount }) => {
       const [owner, repo] = name.split('/');
+      const fromGraph = graphCount !== null;
       try {
         const res = await paginate<RawCommit, HistoryData>(client, {
           query: `query($owner: String!, $name: String!, $author: ID!, $first: Int!, $after: String) {
@@ -316,30 +358,44 @@ async function fetchPrivateCommits(
               history(first: $first, after: $after, author: { id: $author }) { totalCount pageInfo { hasNextPage endCursor } nodes { authoredDate } }
             } } } }
           }`,
-          variables: { owner, name: repo, author: user.id },
+          variables: { owner, name: repo, author: plan.userId },
           pick: (d) => d.repository?.defaultBranchRef?.target?.history,
-          maxItems: LIMITS.privateCommitsPerRepo,
+          maxItems: LIMITS.commitsPerRepo,
         });
-        const perDay = new Map<string, number>();
-        for (const c of res.items) {
-          const day = localDate(c.authoredDate);
-          perDay.set(day, (perDay.get(day) ?? 0) + 1);
+        const times = res.items.map((c) => c.authoredDate);
+        if (res.truncated) partial++;
+        if (fromGraph) {
+          opts.onRepo({ repo: name, days: null, times });
+        } else {
+          const perDay = new Map<string, number>();
+          for (const t of times) perDay.set(localDate(t), (perDay.get(localDate(t)) ?? 0) + 1);
+          opts.onRepo({ repo: name, days: [...perDay].map(([date, count]) => ({ date, repo: name, count })), times });
         }
-        for (const [date, count] of perDay) out.push({ date, repo: name, count });
       } catch (err) {
         if (err instanceof GitHubError && (err.kind === 'aborted' || err.kind === 'auth' || err.kind === 'rate')) throw err;
-        refused.push(name);
+        (fromGraph ? untimed : refused).push(name);
         reason = (err as Error).message;
+        opts.onRepo({ repo: name, days: null, times: [] });
       }
-      onPage(++done, names.length);
     }),
   );
+  const notes: string[] = [];
   if (refused.length) {
     notes.push(
       `Commits in ${plural(refused.length, 'private repository', 'private repositories')} could not be read (${reason}). A fine-grained token needs Contents: read on them, and only covers one account or organization; a classic token with the repo scope covers all.`,
     );
   }
-  return out;
+  if (untimed.length) {
+    notes.push(
+      `GitHub couldn't return the history of ${untimed.join(', ')} (${reason}). Commits there are counted from the contribution graph, without times in "When you work".`,
+    );
+  }
+  if (partial) {
+    notes.push(
+      `${plural(partial, 'repository has', 'repositories have')} more than ${LIMITS.commitsPerRepo.toLocaleString()} of your commits: only the newest ${LIMITS.commitsPerRepo.toLocaleString()} were read, so older ones have no times in "When you work"${refused.length ? '' : ' (counts from the contribution graph are complete)'}.`,
+    );
+  }
+  return { notes, requests: client.requests, pointsUsed: client.pointsUsed };
 }
 
 // ---------------------------------------------------------------------------------------
@@ -352,17 +408,12 @@ interface RawReviewNode {
 }
 
 interface RawYear {
-  totalCommitContributions: number;
-  totalIssueContributions: number;
-  totalPullRequestContributions: number;
-  totalPullRequestReviewContributions: number;
-  totalRepositoryContributions: number;
-  restrictedContributionsCount: number;
   contributionCalendar: {
-    totalContributions: number;
     weeks: { contributionDays: { date: string; contributionCount: number }[] }[];
   };
   pullRequestReviewContributions: Connection<RawReviewNode>;
+  /** Repositories created that year; private ones the token can't see come back null. */
+  repositoryContributions: { nodes: ({ occurredAt: string; repository: { nameWithOwner: string; isFork: boolean } } | null)[] };
 }
 
 interface RawMonth {
@@ -381,7 +432,7 @@ function iso(d: Date) {
 async function fetchYears(client: Client, login: string, years: number[], onDone: (done: number) => void) {
   const now = new Date();
   const calendar: DayCount[] = [];
-  const totals: YearTotals[] = [];
+  const reposCreated: Dated[] = [];
   const commitDays: CommitDay[] = [];
   const reviews: Review[] = [];
   const reviewPages: { year: number; after: string }[] = [];
@@ -410,10 +461,9 @@ async function fetchYears(client: Client, login: string, years: number[], onDone
       const res = await client.query<{ user: Record<string, RawYear | RawMonth | null> | null }>(
         `query($login: String!) { user(login: $login) {
           y: contributionsCollection(from: "${iso(from)}", to: "${iso(to)}") {
-            totalCommitContributions totalIssueContributions totalPullRequestContributions
-            totalPullRequestReviewContributions totalRepositoryContributions restrictedContributionsCount
-            contributionCalendar { totalContributions weeks { contributionDays { date contributionCount } } }
+            contributionCalendar { weeks { contributionDays { date contributionCount } } }
             pullRequestReviewContributions(first: 100) { ${REVIEW_FIELDS} }
+            repositoryContributions(first: 100) { nodes { occurredAt repository { nameWithOwner isFork } } }
           }
           ${months.join('\n')}
         } }`,
@@ -427,16 +477,9 @@ async function fetchYears(client: Client, login: string, years: number[], onDone
           if (day.date.startsWith(String(year))) calendar.push({ date: day.date, count: day.contributionCount });
         }
       }
-      totals.push({
-        year,
-        contributions: y.contributionCalendar.totalContributions,
-        commits: y.totalCommitContributions,
-        prs: y.totalPullRequestContributions,
-        issues: y.totalIssueContributions,
-        reviews: y.totalPullRequestReviewContributions,
-        reposCreated: y.totalRepositoryContributions,
-        restricted: y.restrictedContributionsCount,
-      });
+      for (const node of y.repositoryContributions.nodes) {
+        if (node && !node.repository.isFork) reposCreated.push({ at: node.occurredAt, repo: node.repository.nameWithOwner });
+      }
       for (const node of y.pullRequestReviewContributions.nodes ?? []) reviews.push(toReview(node));
       if (y.pullRequestReviewContributions.pageInfo.hasNextPage && y.pullRequestReviewContributions.pageInfo.endCursor) {
         reviewPages.push({ year, after: y.pullRequestReviewContributions.pageInfo.endCursor });
@@ -454,9 +497,8 @@ async function fetchYears(client: Client, login: string, years: number[], onDone
   );
 
   calendar.sort((a, b) => a.date.localeCompare(b.date));
-  totals.sort((a, b) => a.year - b.year);
   commitDays.sort((a, b) => a.date.localeCompare(b.date));
-  return { calendar, totals, commitDays, reviews, reviewPages };
+  return { calendar, reposCreated, commitDays, reviews, reviewPages };
 }
 
 function toReview(node: RawReviewNode): Review {
@@ -773,24 +815,30 @@ interface StarWeek {
 
 const DAY_S = 86_400;
 
+/**
+ * Walks newest to oldest and stops at the repository's current star count, so all-time
+ * stars earned always equals the stars it holds today. History also records stars that
+ * were later removed; those are taken to be the oldest ones, which only shifts a few
+ * stars in time and never changes a total.
+ */
 async function fetchStars(client: Client, repo: RawRepo, out: Dated[]): Promise<boolean> {
-  let found = 0;
-  for (let page = 1; page <= 100; page++) {
+  let left = repo.stargazerCount;
+  for (let page = 1; page <= 100 && left > 0; page++) {
     const { data, next } = await client.rest<StarWeek[]>(
       `/repos/${repo.nameWithOwner}/stargazers/history?per_page=30&page=${page}`,
     );
     for (const w of data) {
-      w.days.forEach((n, d) => {
+      // Days run Sunday first inside a week that is newest-first; walk them backwards.
+      for (let d = w.days.length - 1; d >= 0 && left > 0; d--) {
+        const n = Math.min(w.days[d], left);
         const at = new Date((w.week + d * DAY_S + DAY_S / 2) * 1000).toISOString();
         for (let k = 0; k < n; k++) out.push({ at, repo: repo.nameWithOwner });
-        found += n;
-      });
+        left -= n;
+      }
     }
-    // Pages walk back toward the creation week. Once every current star is accounted
-    // for, the older weeks hold nothing but stars that were later removed.
-    if (!next || found >= repo.stargazerCount) return true;
+    if (!next) return true;
   }
-  return false;
+  return left === 0;
 }
 
 async function fetchStarsAndForks(client: Client, repos: RawRepo[], notes: string[], onPage: OnPage) {
