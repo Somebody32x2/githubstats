@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addDays, bucketKey, bucketRange } from './dates';
-import { countByBucket, histogram, MERGE_BINS, rangeFor, streaks, yearRows } from './stats';
+import { countByBucket, histogram, lineDays, linesByRepo, MERGE_BINS, rangeFor, streaks, yearRows } from './stats';
 import type { Snapshot } from './types';
 
 const days = (from: string, counts: number[]) => counts.map((count, i) => ({ date: addDays(from, i), count }));
@@ -22,6 +22,40 @@ describe('streaks', () => {
     const cal = days('2024-05-01', [1, 1, 0, 0]);
     expect(streaks(cal).current.length).toBe(0);
     expect(streaks(cal).longest.length).toBe(2);
+  });
+});
+
+describe('lines', () => {
+  const commit = (authoredDate: string, additions: number, deletions: number, parents = 1) => ({
+    authoredDate,
+    additions,
+    deletions,
+    parents: { totalCount: parents },
+  });
+
+  it('sums commits per day and leaves merge commits out', () => {
+    const days = lineDays('me/app', [
+      commit('2025-03-01T12:00:00Z', 10, 2),
+      commit('2025-03-01T13:00:00Z', 5, 5),
+      commit('2025-03-01T14:00:00Z', 900, 400, 2),
+      commit('2025-03-02T12:00:00Z', 1, 0),
+    ]);
+    expect(days).toEqual([
+      { date: '2025-03-01', repo: 'me/app', commits: 2, additions: 15, deletions: 7 },
+      { date: '2025-03-02', repo: 'me/app', commits: 1, additions: 1, deletions: 0 },
+    ]);
+  });
+
+  it('totals per repository, most lines changed first', () => {
+    const repos = linesByRepo([
+      { date: '2025-03-01', repo: 'a/small', commits: 1, additions: 3, deletions: 1 },
+      { date: '2025-03-01', repo: 'b/big', commits: 2, additions: 1, deletions: 50 },
+      { date: '2025-03-02', repo: 'a/small', commits: 1, additions: 2, deletions: 0 },
+    ]);
+    expect(repos).toEqual([
+      { repo: 'b/big', commits: 2, additions: 1, deletions: 50 },
+      { repo: 'a/small', commits: 2, additions: 5, deletions: 1 },
+    ]);
   });
 });
 

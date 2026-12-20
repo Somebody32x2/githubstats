@@ -1184,6 +1184,8 @@ input[aria-invalid='true'] {
 }
 
 .hb-track {
+  display: flex;
+  gap: 1px;
   block-size: 8px;
   border-radius: 4px;
   background: var(--surface-2);
@@ -1305,7 +1307,8 @@ th > button {
   cursor: pointer;
 }
 
-.repo-table th:nth-child(n + 3) > button {
+.repo-table th:nth-child(n + 3) > button,
+.num-table th:not(:first-child) > button {
   justify-content: flex-end;
 }
 

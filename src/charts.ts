@@ -336,6 +336,8 @@ export interface BarItem {
   color?: string;
   /** Short text after the value. */
   note?: string;
+  /** Splits the bar into segments that add up to `value`, drawn in order. */
+  parts?: { value: number; color: string }[];
 }
 
 /** Horizontal bars as plain HTML, so long repository names wrap and links work. */
@@ -346,7 +348,10 @@ export function hbars(items: BarItem[], format: (n: number) => string = num): st
     .map(
       (i) => `<li>
         <span class="hb-label" title="${esc(i.title ?? i.label)}">${i.href ? `<a href="${esc(i.href)}" target="_blank" rel="noopener">${esc(i.label)}</a>` : esc(i.label)}</span>
-        <span class="hb-track"><span class="hb-fill" style="inline-size:${((i.value / max) * 100).toFixed(2)}%;${i.color ? `background:${i.color}` : ''}"></span></span>
+        <span class="hb-track">${(i.parts ?? [{ value: i.value, color: i.color }])
+          .filter((part) => part.value > 0)
+          .map((part) => `<span class="hb-fill" style="inline-size:${((part.value / max) * 100).toFixed(2)}%;${part.color ? `background:${part.color}` : ''}"></span>`)
+          .join('')}</span>
         <span class="hb-val">${format(i.value)}${i.note ? `<small>${esc(i.note)}</small>` : ''}</span>
       </li>`,
     )

@@ -19,7 +19,7 @@ Pick a range (all time, the last 12 months, or any single year) and a grouping (
 | Stars | Stars and forks earned per period with a running total, stars per top repository over time, stars you gave | Most-starred repositories, languages of what you starred |
 | Conversation | Comments and reviews per period, issues by outcome | Reactions, approvals, change requests, issue close rate and time, where you comment and review |
 | Rhythm | Hour × weekday punch card of commits, pull requests, issues, comments and reviews (your time zone), weekday and month-of-year totals | Peak hour, share after midnight, busiest weekday and month |
-| Repositories | Languages by bytes, commits by repository, repositories created | Sortable table of every repository you own |
+| Repositories | Languages by bytes, commits by repository, lines added and deleted by repository, repositories created | Sortable tables of lines per repository and of every repository you own |
 | Year by year | | Every metric per year |
 
 Hover any chart for exact values. Save the loaded data as a JSON snapshot and open it later without a token.
@@ -47,13 +47,14 @@ GitHub's API decides what can be counted:
 - Commit counts are GitHub's own, from the contribution graph (commits to a repository's default branch made with an email linked to the account). Private repositories, which the graph doesn't itemise, are counted from their history.
 - Every figure has one source used everywhere it appears: pull requests, issues, reviews and new repositories are counted from their lists, and each year's "Contributions" is GitHub's calendar total, with whatever no list explains shown as "Private, no detail".
 - Private contributions GitHub won't describe show up as totals only (see above).
+- Lines changed per repository are the additions and deletions of your commits on its default branch, as GitHub reports them, merge commits left out. Generated and vendored files count like any others.
 - Since July 2026 GitHub shows who starred a repository only to its admins and collaborators, so star history comes from GitHub's weekly star counts (per day, not per person). Fine-grained tokens get it without extra permissions.
 - Very large histories are capped so a load stays within the hourly API allowance: the newest 5,000 PRs and issues, 10,000 comments, the first 500 forks per repository. The page says when a cap was hit.
 - Followers over time is not available: GitHub does not record when someone followed you.
 
 A typical account loads in 10 to 60 seconds and uses a few hundred of the 5,000 hourly rate-limit points.
 
-Commit times and private commits need one more pass: reading each repository's history, one request per 100 of your commits there. The dashboard appears first. A read that needs less than 20% of what the token has left this hour just runs in the background; a larger one shows its estimate (requests, time, share of what the token has left this hour) and lets you read it in the background or skip it. A run stopped by you or by the hourly limit keeps what it read and can resume.
+Commit times, private commits and lines changed per repository need one more pass: reading each repository's history, one request per 100 of your commits there. The dashboard appears first. A read that needs less than 20% of what the token has left this hour just runs in the background; a larger one shows its estimate (requests, time, share of what the token has left this hour) and lets you read it in the background or skip it. A run stopped by you or by the hourly limit keeps what it read and can resume.
 
 ## Run it locally
 

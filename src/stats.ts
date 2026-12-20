@@ -1,5 +1,5 @@
 import { addDays, bucketKey, bucketRange, daysBetween, localDate, weekday, type Granularity } from './dates';
-import type { DayCount, PullRequest, Repo, Snapshot } from './types';
+import type { DayCount, LineDay, PullRequest, Repo, Snapshot } from './types';
 
 export interface Range {
   /** Inclusive YYYY-MM-DD bounds. */
@@ -106,6 +106,52 @@ export function rank<T>(items: readonly T[], key: (item: T) => string, value: (i
   const totals = new Map<string, number>();
   for (const item of items) totals.set(key(item), (totals.get(key(item)) ?? 0) + value(item));
   return [...totals].map(([name, total]) => ({ name, total })).sort((a, b) => b.total - a.total);
+}
+
+export interface CommitLines {
+  authoredDate: string;
+  additions: number;
+  deletions: number;
+  parents: { totalCount: number };
+}
+
+/**
+ * Lines per local day for one repository's commits. Merge commits are left out: their
+ * diff against the first parent is the whole merged branch, often other people's work,
+ * and the branch's own commits are already counted.
+ */
+export function lineDays(repo: string, commits: readonly CommitLines[]): LineDay[] {
+  const perDay = new Map<string, LineDay>();
+  for (const c of commits) {
+    if (c.parents.totalCount > 1) continue;
+    const date = localDate(c.authoredDate);
+    let day = perDay.get(date);
+    if (!day) perDay.set(date, (day = { date, repo, commits: 0, additions: 0, deletions: 0 }));
+    day.commits++;
+    day.additions += c.additions;
+    day.deletions += c.deletions;
+  }
+  return [...perDay.values()];
+}
+
+export interface RepoLines {
+  repo: string;
+  commits: number;
+  additions: number;
+  deletions: number;
+}
+
+/** Sums line counts per repository, most lines changed first. */
+export function linesByRepo(days: readonly LineDay[]): RepoLines[] {
+  const totals = new Map<string, RepoLines>();
+  for (const d of days) {
+    let t = totals.get(d.repo);
+    if (!t) totals.set(d.repo, (t = { repo: d.repo, commits: 0, additions: 0, deletions: 0 }));
+    t.commits += d.commits;
+    t.additions += d.additions;
+    t.deletions += d.deletions;
+  }
+  return [...totals.values()].sort((a, b) => b.additions + b.deletions - (a.additions + a.deletions));
 }
 
 export interface Bin {

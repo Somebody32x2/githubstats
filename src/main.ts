@@ -107,6 +107,8 @@ $<HTMLInputElement>('#open-file').addEventListener('change', async (e) => {
     if (data.version !== 2 || !data.profile || !Array.isArray(data.calendar) || !Array.isArray(data.prs)) {
       throw new Error('not a github-stats snapshot');
     }
+    // Snapshots saved before lines per repository existed have none.
+    data.commitLines ??= [];
     stopHistory();
     token = null;
     snapshot = data as Snapshot;
@@ -233,7 +235,7 @@ function offerHistory(next: HistoryPlan) {
       ? ` It will stop at the limit; you can resume after ${snapshot.api.resetAt ? new Date(snapshot.api.resetAt).toLocaleTimeString([], { timeStyle: 'short' }) : 'the hour resets'}.`
       : '';
   showPanel(
-    `<strong>Commit times and private commits</strong> come from reading each repository's history: ${plural(next.repos.length, 'repository', 'repositories')}, ${est.atLeast ? 'at least ' : 'about '}${num(est.requests)} requests and ${est.atLeast ? 'at least ' : 'about '}${minutes(est.seconds)}.${share}${over} Until then commits come from GitHub's daily counts, without times.`,
+    `<strong>Commit times, private commits and lines per repository</strong> come from reading each repository's history: ${plural(next.repos.length, 'repository', 'repositories')}, ${est.atLeast ? 'at least ' : 'about '}${num(est.requests)} requests and ${est.atLeast ? 'at least ' : 'about '}${minutes(est.seconds)}.${share}${over} Until then commits come from GitHub's daily counts, without times.`,
     [
       ['Read in background', () => void runHistory(), true],
       ['Skip', () => (panel.hidden = true)],
@@ -260,10 +262,11 @@ async function runHistory() {
       token,
       plan: current,
       signal: ctl.signal,
-      onRepo: ({ repo, days, times }) => {
+      onRepo: ({ repo, days, times, lines }) => {
         // Only repositories the graph never listed bring days, so nothing is replaced.
         if (days) snap.commitDays.push(...days);
         for (const t of times) snap.commitTimes.push(t);
+        snap.commitLines.push(...lines);
         snap.history.read++;
         remaining.delete(repo);
         progress();

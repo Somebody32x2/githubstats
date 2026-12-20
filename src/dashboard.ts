@@ -10,6 +10,7 @@ import {
   histogram,
   inRange,
   languageBytes,
+  linesByRepo,
   median,
   MERGE_BINS,
   mergeMs,
@@ -621,11 +622,67 @@ export function renderDashboard(root: HTMLElement, snap: Snapshot, state: ViewSt
   const repoYears = bucketRange(r.from, r.to, 'year');
   const reposCreated = countByBucket(snap.reposCreated, dayOf, r, 'year');
   const repoRows = [...snap.repos].sort((a, b) => b.stars - a.stars || (b.pushedAt ?? '').localeCompare(a.pushedAt ?? ''));
+  const lineRepos = linesByRepo(snap.commitLines.filter((x) => inRange(x.date, r)));
+  const linesAdded = lineRepos.reduce((s, x) => s + x.additions, 0);
+  const linesDeleted = lineRepos.reduce((s, x) => s + x.deletions, 0);
+  const signed = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${num(Math.abs(n))}`;
+  const lineCards = lineRepos.length
+    ? `<article class="card span-6">
+        <h3>Lines changed by repository</h3>
+        ${hbars(
+          lineRepos.slice(0, 10).map((x) => ({
+            label: short(x.repo),
+            title: x.repo,
+            value: x.additions + x.deletions,
+            href: `https://github.com/${x.repo}`,
+            parts: [
+              { value: x.additions, color: C.good },
+              { value: x.deletions, color: C.issues },
+            ],
+            note: `+${compact(x.additions)} −${compact(x.deletions)}`,
+          })),
+          compact,
+        )}
+        ${legend([
+          { name: 'Added', color: C.good, value: compact(linesAdded) },
+          { name: 'Deleted', color: C.issues, value: compact(linesDeleted) },
+        ])}
+      </article>
+      <article class="card span-6">
+        <div class="table-wrap repo-table" tabindex="0" role="region" aria-labelledby="lines-caption">
+          <table id="lines-table" class="num-table">
+            <caption id="lines-caption">Lines in ${plural(lineRepos.length, 'repository', 'repositories')}</caption>
+            <thead><tr>
+              <th scope="col" data-type="text"><button type="button" data-sort aria-description="Sortable">Repository</button></th>
+              <th scope="col" data-type="number"><button type="button" data-sort aria-description="Sortable">Commits</button></th>
+              <th scope="col" data-type="number"><button type="button" data-sort aria-description="Sortable">Added</button></th>
+              <th scope="col" data-type="number"><button type="button" data-sort aria-description="Sortable">Deleted</button></th>
+              <th scope="col" data-type="number"><button type="button" data-sort aria-description="Sortable">Net</button></th>
+            </tr></thead>
+            <tbody>${lineRepos
+              .map(
+                (x) => `<tr>
+                <th scope="row" data-value="${esc(x.repo)}"><a href="https://github.com/${esc(x.repo)}" target="_blank" rel="noopener">${esc(short(x.repo))}</a></th>
+                <td data-value="${x.commits}">${num(x.commits)}</td>
+                <td data-value="${x.additions}">${num(x.additions)}</td>
+                <td data-value="${x.deletions}">${num(x.deletions)}</td>
+                <td data-value="${x.additions - x.deletions}">${signed(x.additions - x.deletions)}</td>
+              </tr>`,
+              )
+              .join('')}</tbody>
+          </table>
+        </div>
+        <p class="vh" role="status" id="lines-sort-status"></p>
+      </article>`
+    : `<article class="card span-12">
+        <h3>Lines changed by repository</h3>
+        <p class="empty">${snap.history.read ? 'No commits read from history in this range.' : "Lines come from each repository's commit history, which hasn't been read yet."}</p>
+      </article>`;
   const repositories = `
   <section id="repositories" class="block" aria-labelledby="repos-h">
     <header class="block-head">
       <h2 id="repos-h">Repositories and languages</h2>
-      <p>${plural(snap.repos.length, 'repository', 'repositories')} you own, ${num(snap.repos.filter((x) => x.isFork).length)} of them forks. Languages are measured in bytes of code across the ones that are not forks.</p>
+      <p>${plural(snap.repos.length, 'repository', 'repositories')} you own, ${num(snap.repos.filter((x) => x.isFork).length)} of them forks. Languages are measured in bytes of code across the ones that are not forks. Lines changed count your commits on each repository's default branch in ${esc(rangeName)}, merge commits left out.</p>
     </header>
     <div class="grid">
       <article class="card span-12">
@@ -640,6 +697,7 @@ export function renderDashboard(root: HTMLElement, snap: Snapshot, state: ViewSt
         <h3>Repositories created per year, forks not counted</h3>
         ${plot((el) => timeChart(el, { label: 'Repositories created per year', labels: repoYears, titles: repoYears, series: [{ name: 'Created', values: reposCreated, color: C.neutral }], height: 220 }))}
       </article>
+      ${lineCards}
       <article class="card span-12">
         <div class="table-wrap repo-table" tabindex="0" role="region" aria-labelledby="repo-caption">
           <table id="repo-table">
@@ -727,6 +785,7 @@ export function renderDashboard(root: HTMLElement, snap: Snapshot, state: ViewSt
       ${snap.viewerIsUser ? '<li>The token belongs to this account, so private activity it can read is included.</li>' : '<li>The token belongs to another account, so only public activity is shown.</li>'}
       ${snap.history.read < snap.history.total ? `<li><strong>Commit history read for ${num(snap.history.read)} of ${plural(snap.history.total, 'repository', 'repositories')}.</strong> Commits in the rest come from GitHub's daily counts: no times in "When you work", and none for private repositories, which stay in "Private, no detail". Reload to read them.</li>` : ''}
       <li>Commits are GitHub's own daily counts from the contribution graph. Private repositories, which the graph never itemises, are counted from their history: your commits on the default branch, made with an email linked to the account. Commit times in "When you work" also come from history.</li>
+      <li>Lines changed by repository add up the additions and deletions GitHub reports for each of your commits read from history, merge commits left out, so generated and vendored files count like any others. Pull request lines are counted separately, from the pull requests themselves.</li>
       <li>Contributions per year is GitHub's own count. The commits, pull requests, issues, reviews and new repositories behind it are counted from their lists; whatever GitHub counts beyond those is in private repositories this token can't open${hiddenTotal ? `: ${plural(hiddenTotal, 'contribution')} so far, shown as "Private, no detail"` : ''}.${overYears.length ? ` In ${overYears.map((y) => y.year).join(', ')} the lists hold ${plural(overYears.reduce((s, y) => s + y.extra, 0), 'item')} more than GitHub counted: items its calendar leaves out or places in the neighbouring year.` : ''}</li>
       ${snap.notes.map((n) => `<li>${esc(n)}</li>`).join('')}
     </ul>
@@ -751,6 +810,8 @@ export function renderDashboard(root: HTMLElement, snap: Snapshot, state: ViewSt
   const reload = actions.onReload;
   if (reload) root.querySelector('#reload')!.addEventListener('click', reload);
   wireSortableTable(root.querySelector<HTMLTableElement>('#repo-table')!, root.querySelector<HTMLElement>('#sort-status')!);
+  const linesTable = root.querySelector<HTMLTableElement>('#lines-table');
+  if (linesTable) wireSortableTable(linesTable, root.querySelector<HTMLElement>('#lines-sort-status')!);
 }
 
 let toolbarObserver: ResizeObserver | null = null;

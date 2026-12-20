@@ -5,6 +5,7 @@ import type {
   DayCount,
   Dated,
   Issue,
+  LineDay,
   Profile,
   Progress,
   PullRequest,
@@ -15,6 +16,7 @@ import type {
 } from './types';
 import { localDate } from './dates';
 import { plural } from './format';
+import { lineDays, type CommitLines } from './stats';
 
 export interface CollectOptions {
   token: string;
@@ -228,6 +230,7 @@ export async function collect(opts: CollectOptions): Promise<{ snapshot: Snapsho
     calendar: yearData?.calendar ?? [],
     commitDays: graphDays,
     commitTimes: [],
+    commitLines: [],
     history: { read: 0, total: plan.repos.length },
     reposCreated: [...created].map(([repo, at]) => ({ repo, at })).sort((a, b) => a.at.localeCompare(b.at)),
     reviews,
@@ -248,7 +251,7 @@ export async function collect(opts: CollectOptions): Promise<{ snapshot: Snapsho
 // Commits from repository history. The contribution graph gives commits per day with
 // no time, and none at all for private repositories (it lumps those into one
 // "restricted" count, whatever the token). A repository's history has both: every
-// commit on the default branch authored by this account, with its time.
+// commit on the default branch authored by this account, with its time and lines.
 //
 // Where the graph has a repository, its day counts stay: they are GitHub's own and
 // can be higher than an author-filtered history (on one large account 823 against 709),
@@ -282,12 +285,8 @@ export function estimateHistory(plan: HistoryPlan) {
   };
 }
 
-interface RawCommit {
-  authoredDate: string;
-}
-
 type HistoryData = {
-  repository: { defaultBranchRef: { target: { history?: Connection<RawCommit> } | null } | null } | null;
+  repository: { defaultBranchRef: { target: { history?: Connection<CommitLines> } | null } | null } | null;
 };
 
 async function planHistory(
@@ -327,6 +326,7 @@ export interface RepoHistory {
   /** Commits per day for a repository the graph doesn't cover; null when it does. */
   days: CommitDay[] | null;
   times: string[];
+  lines: LineDay[];
 }
 
 export interface HistoryOptions {
@@ -352,10 +352,12 @@ export async function readHistory(opts: HistoryOptions): Promise<{ notes: string
       const [owner, repo] = name.split('/');
       const fromGraph = graphCount !== null;
       try {
-        const res = await paginate<RawCommit, HistoryData>(client, {
+        const res = await paginate<CommitLines, HistoryData>(client, {
           query: `query($owner: String!, $name: String!, $author: ID!, $first: Int!, $after: String) {
             repository(owner: $owner, name: $name) { defaultBranchRef { target { ... on Commit {
-              history(first: $first, after: $after, author: { id: $author }) { totalCount pageInfo { hasNextPage endCursor } nodes { authoredDate } }
+              history(first: $first, after: $after, author: { id: $author }) {
+                totalCount pageInfo { hasNextPage endCursor } nodes { authoredDate additions deletions parents(first: 1) { totalCount } }
+              }
             } } } }
           }`,
           variables: { owner, name: repo, author: plan.userId },
@@ -363,19 +365,20 @@ export async function readHistory(opts: HistoryOptions): Promise<{ notes: string
           maxItems: LIMITS.commitsPerRepo,
         });
         const times = res.items.map((c) => c.authoredDate);
+        const lines = lineDays(name, res.items);
         if (res.truncated) partial++;
         if (fromGraph) {
-          opts.onRepo({ repo: name, days: null, times });
+          opts.onRepo({ repo: name, days: null, times, lines });
         } else {
           const perDay = new Map<string, number>();
           for (const t of times) perDay.set(localDate(t), (perDay.get(localDate(t)) ?? 0) + 1);
-          opts.onRepo({ repo: name, days: [...perDay].map(([date, count]) => ({ date, repo: name, count })), times });
+          opts.onRepo({ repo: name, days: [...perDay].map(([date, count]) => ({ date, repo: name, count })), times, lines });
         }
       } catch (err) {
         if (err instanceof GitHubError && (err.kind === 'aborted' || err.kind === 'auth' || err.kind === 'rate')) throw err;
         (fromGraph ? untimed : refused).push(name);
         reason = (err as Error).message;
-        opts.onRepo({ repo: name, days: null, times: [] });
+        opts.onRepo({ repo: name, days: null, times: [], lines: [] });
       }
     }),
   );
@@ -387,12 +390,12 @@ export async function readHistory(opts: HistoryOptions): Promise<{ notes: string
   }
   if (untimed.length) {
     notes.push(
-      `GitHub couldn't return the history of ${untimed.join(', ')} (${reason}). Commits there are counted from the contribution graph, without times in "When you work".`,
+      `GitHub couldn't return the history of ${untimed.join(', ')} (${reason}). Commits there are counted from the contribution graph, without times in "When you work" or lines changed.`,
     );
   }
   if (partial) {
     notes.push(
-      `${plural(partial, 'repository has', 'repositories have')} more than ${LIMITS.commitsPerRepo.toLocaleString()} of your commits: only the newest ${LIMITS.commitsPerRepo.toLocaleString()} were read, so older ones have no times in "When you work"${refused.length ? '' : ' (counts from the contribution graph are complete)'}.`,
+      `${plural(partial, 'repository has', 'repositories have')} more than ${LIMITS.commitsPerRepo.toLocaleString()} of your commits: only the newest ${LIMITS.commitsPerRepo.toLocaleString()} were read, so older ones have no times in "When you work" and no lines changed${refused.length ? '' : ' (counts from the contribution graph are complete)'}.`,
     );
   }
   return { notes, requests: client.requests, pointsUsed: client.pointsUsed };

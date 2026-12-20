@@ -13,6 +13,8 @@ export interface Snapshot {
   commitDays: CommitDay[];
   /** Authored time of every commit read from repository history (not all have one). */
   commitTimes: string[];
+  /** Lines changed by the commits read from repository history, per repository per day. */
+  commitLines: LineDay[];
   /**
    * Repositories whose history has been read. Until all are, commits in the rest are
    * the graph's daily counts: no times, and none for private repositories.
@@ -68,6 +70,15 @@ export interface CommitDay {
   date: string;
   repo: string;
   count: number;
+}
+
+export interface LineDay {
+  date: string;
+  repo: string;
+  /** Commits behind the line counts; merge commits are left out. */
+  commits: number;
+  additions: number;
+  deletions: number;
 }
 
 export interface Dated {

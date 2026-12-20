@@ -1,5 +1,5 @@
 import { addDays, daysBetween, localDate, today, weekday } from './dates';
-import type { Comment, CommitDay, DayCount, Dated, Issue, PullRequest, Repo, Review, Snapshot, Starred } from './types';
+import type { Comment, CommitDay, DayCount, Dated, Issue, LineDay, PullRequest, Repo, Review, Snapshot, Starred } from './types';
 
 /**
  * A made-up account, generated the same way every time, so the dashboard can be seen
@@ -230,6 +230,18 @@ export function sampleSnapshot(): Snapshot {
   const calendar: DayCount[] = [];
   for (let d = `${joined.slice(0, 4)}-01-01`; d <= end; d = addDays(d, 1)) calendar.push({ date: d, count: perDay.get(d) ?? 0 });
 
+  // Drawn last, so adding them left every other sample figure as it was.
+  const commitLines: LineDay[] = commitDays.map((c) => {
+    let additions = 0;
+    let deletions = 0;
+    for (let k = 0; k < c.count; k++) {
+      const added = Math.round(logNormal(35, 1.2));
+      additions += added;
+      deletions += Math.round(added * rand() * 0.7);
+    }
+    return { date: c.date, repo: c.repo, commits: c.count, additions, deletions };
+  });
+
   const avatar = `data:image/svg+xml,${encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><rect width="80" height="80" fill="#1f2de6"/><text x="40" y="52" font-family="sans-serif" font-size="34" font-weight="600" fill="#fff" text-anchor="middle">S</text></svg>',
   )}`;
@@ -263,6 +275,7 @@ export function sampleSnapshot(): Snapshot {
     calendar,
     commitDays,
     commitTimes: commitTimes.sort(),
+    commitLines,
     history: { read: repos.length, total: repos.length },
     reposCreated: repos.filter((r) => !r.isFork).map((r) => ({ at: r.createdAt, repo: r.name })),
     reviews,
