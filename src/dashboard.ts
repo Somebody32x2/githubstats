@@ -658,6 +658,7 @@ export function renderDashboard(root: HTMLElement, snap: Snapshot, state: ViewSt
               <th scope="col" data-type="number"><button type="button" data-sort aria-description="Sortable">Added</button></th>
               <th scope="col" data-type="number"><button type="button" data-sort aria-description="Sortable">Deleted</button></th>
               <th scope="col" data-type="number"><button type="button" data-sort aria-description="Sortable">Net</button></th>
+              <th scope="col" data-type="number"><button type="button" data-sort aria-description="Sortable">Left out</button></th>
             </tr></thead>
             <tbody>${lineRepos
               .map(
@@ -667,6 +668,7 @@ export function renderDashboard(root: HTMLElement, snap: Snapshot, state: ViewSt
                 <td data-value="${x.additions}">${num(x.additions)}</td>
                 <td data-value="${x.deletions}">${num(x.deletions)}</td>
                 <td data-value="${x.additions - x.deletions}">${signed(x.additions - x.deletions)}</td>
+                <td data-value="${x.leftOut}">${num(x.leftOut)}</td>
               </tr>`,
               )
               .join('')}</tbody>
@@ -682,7 +684,7 @@ export function renderDashboard(root: HTMLElement, snap: Snapshot, state: ViewSt
   <section id="repositories" class="block" aria-labelledby="repos-h">
     <header class="block-head">
       <h2 id="repos-h">Repositories and languages</h2>
-      <p>${plural(snap.repos.length, 'repository', 'repositories')} you own, ${num(snap.repos.filter((x) => x.isFork).length)} of them forks. Languages are measured in bytes of code across the ones that are not forks. Lines changed count your commits on each repository's default branch in ${esc(rangeName)}, merge commits left out.</p>
+      <p>${plural(snap.repos.length, 'repository', 'repositories')} you own, ${num(snap.repos.filter((x) => x.isFork).length)} of them forks. Languages are measured in bytes of code across the ones that are not forks. Lines changed count your commits on each repository's default branch in ${esc(rangeName)}, without merge commits, data, lockfiles, generated or vendored files.</p>
     </header>
     <div class="grid">
       <article class="card span-12">
@@ -785,7 +787,7 @@ export function renderDashboard(root: HTMLElement, snap: Snapshot, state: ViewSt
       ${snap.viewerIsUser ? '<li>The token belongs to this account, so private activity it can read is included.</li>' : '<li>The token belongs to another account, so only public activity is shown.</li>'}
       ${snap.history.read < snap.history.total ? `<li><strong>Commit history read for ${num(snap.history.read)} of ${plural(snap.history.total, 'repository', 'repositories')}.</strong> Commits in the rest come from GitHub's daily counts: no times in "When you work", and none for private repositories, which stay in "Private, no detail". Reload to read them.</li>` : ''}
       <li>Commits are GitHub's own daily counts from the contribution graph. Private repositories, which the graph never itemises, are counted from their history: your commits on the default branch, made with an email linked to the account. Commit times in "When you work" also come from history.</li>
-      <li>Lines changed by repository add up the additions and deletions GitHub reports for each of your commits read from history, merge commits left out, so generated and vendored files count like any others. Pull request lines are counted separately, from the pull requests themselves.</li>
+      <li>Lines changed by repository add up the additions and deletions GitHub reports for each of your commits read from history, merge commits left out. In commits over 1,000 lines, each file is checked, and data (JSON, CSV, text, SVG and the like), lockfiles, build output, vendored code and any single file over 5,000 lines are counted under "Left out" instead, and so is a whole commit with more than 20,000 lines left after that: an import or a generated dump. Smaller commits count whole. Pull request lines are counted separately, from the pull requests themselves.</li>
       <li>Contributions per year is GitHub's own count. The commits, pull requests, issues, reviews and new repositories behind it are counted from their lists; whatever GitHub counts beyond those is in private repositories this token can't open${hiddenTotal ? `: ${plural(hiddenTotal, 'contribution')} so far, shown as "Private, no detail"` : ''}.${overYears.length ? ` In ${overYears.map((y) => y.year).join(', ')} the lists hold ${plural(overYears.reduce((s, y) => s + y.extra, 0), 'item')} more than GitHub counted: items its calendar leaves out or places in the neighbouring year.` : ''}</li>
       ${snap.notes.map((n) => `<li>${esc(n)}</li>`).join('')}
     </ul>

@@ -239,7 +239,7 @@ export function sampleSnapshot(): Snapshot {
       additions += added;
       deletions += Math.round(added * rand() * 0.7);
     }
-    return { date: c.date, repo: c.repo, commits: c.count, additions, deletions };
+    return { date: c.date, repo: c.repo, commits: c.count, additions, deletions, leftOut: rand() < 0.03 ? Math.round(logNormal(4000, 1)) : 0 };
   });
 
   const avatar = `data:image/svg+xml,${encodeURIComponent(

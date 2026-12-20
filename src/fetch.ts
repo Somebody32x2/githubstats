@@ -16,7 +16,7 @@ import type {
 } from './types';
 import { localDate } from './dates';
 import { plural } from './format';
-import { lineDays, type CommitLines } from './stats';
+import { countCommit, isMerge, lineDays, needsFiles, type CommitLines, type FileLines } from './stats';
 
 export interface CollectOptions {
   token: string;
@@ -321,6 +321,24 @@ async function planHistory(
   return { userId: user.id, repos: names.map((name) => ({ name, commits: graphCounts.get(name) ?? null })) };
 }
 
+/**
+ * A commit's changed files, up to the 3,000 GitHub lists, 300 per page. A diff too big
+ * for GitHub to build fails with a 422 or 5xx; files not listed count as left out.
+ */
+async function commitFiles(client: Client, repo: string, oid: string): Promise<FileLines[]> {
+  const files: FileLines[] = [];
+  for (let page = 1; ; page++) {
+    try {
+      const { data, next } = await client.rest<{ files?: FileLines[] }>(`/repos/${repo}/commits/${oid}?page=${page}`);
+      files.push(...(data.files ?? []));
+      if (!next) return files;
+    } catch (err) {
+      if (err instanceof GitHubError && (err.kind === 'server' || err.kind === 'graphql')) return files;
+      throw err;
+    }
+  }
+}
+
 export interface RepoHistory {
   repo: string;
   /** Commits per day for a repository the graph doesn't cover; null when it does. */
@@ -356,7 +374,7 @@ export async function readHistory(opts: HistoryOptions): Promise<{ notes: string
           query: `query($owner: String!, $name: String!, $author: ID!, $first: Int!, $after: String) {
             repository(owner: $owner, name: $name) { defaultBranchRef { target { ... on Commit {
               history(first: $first, after: $after, author: { id: $author }) {
-                totalCount pageInfo { hasNextPage endCursor } nodes { authoredDate additions deletions parents(first: 1) { totalCount } }
+                totalCount pageInfo { hasNextPage endCursor } nodes { oid authoredDate additions deletions parents(first: 1) { totalCount } }
               }
             } } } }
           }`,
@@ -365,7 +383,12 @@ export async function readHistory(opts: HistoryOptions): Promise<{ notes: string
           maxItems: LIMITS.commitsPerRepo,
         });
         const times = res.items.map((c) => c.authoredDate);
-        const lines = lineDays(name, res.items);
+        const counted = await Promise.all(
+          res.items
+            .filter((c) => !isMerge(c))
+            .map(async (c) => countCommit(c, needsFiles(c) ? await commitFiles(client, name, c.oid) : null)),
+        );
+        const lines = lineDays(name, counted);
         if (res.truncated) partial++;
         if (fromGraph) {
           opts.onRepo({ repo: name, days: null, times, lines });

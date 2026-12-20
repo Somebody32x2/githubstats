@@ -109,27 +109,85 @@ export function rank<T>(items: readonly T[], key: (item: T) => string, value: (i
 }
 
 export interface CommitLines {
+  oid: string;
   authoredDate: string;
   additions: number;
   deletions: number;
   parents: { totalCount: number };
 }
 
+export interface FileLines {
+  filename: string;
+  additions: number;
+  deletions: number;
+}
+
+export interface CountedCommit {
+  authoredDate: string;
+  additions: number;
+  deletions: number;
+  /** Lines in data, lockfiles, generated and vendored files. */
+  leftOut: number;
+}
+
 /**
- * Lines per local day for one repository's commits. Merge commits are left out: their
- * diff against the first parent is the whole merged branch, often other people's work,
- * and the branch's own commits are already counted.
+ * A merge commit's diff against its first parent is the whole merged branch, often other
+ * people's work, and the branch's own commits are counted already.
  */
-export function lineDays(repo: string, commits: readonly CommitLines[]): LineDay[] {
+export const isMerge = (c: CommitLines) => c.parents.totalCount > 1;
+
+/**
+ * Commits above this many lines get their file list read, to find the data in them.
+ * Below it a commit counts whole: one request per commit would cost too much.
+ */
+const BULK_COMMIT_LINES = 1000;
+/** A single file changing this much in one commit is data, generated or vendored. */
+const BULK_FILE_LINES = 5000;
+/**
+ * More code than this in one commit, after data is taken out, is an import or a
+ * generated dump: a project copied in from elsewhere, a vendored library, built pages.
+ */
+const DUMP_LINES = 20_000;
+const DATA_DIR = /(^|\/)(node_modules|vendor|third_party|dist|build|Pods|\.venv|venv|site-packages|__pycache__|generated)\//i;
+const DATA_NAME =
+  /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.lock|Gemfile\.lock|composer\.lock|poetry\.lock|Pipfile\.lock|uv\.lock|go\.sum|Podfile\.lock|packages\.lock\.json|gradle\.lockfile)$/i;
+const DATA_EXT = /\.(json|jsonl|ndjson|geojson|csv|tsv|txt|dat|log|svg|map|ipynb|snap|lock|pbxproj|meta|unity|prefab|asset|mat|anim|controller)$|\.min\.(js|css)$/i;
+
+export const needsFiles = (c: CommitLines) => c.additions + c.deletions > BULK_COMMIT_LINES;
+
+export function isDataFile(f: FileLines): boolean {
+  return f.additions + f.deletions > BULK_FILE_LINES || DATA_DIR.test(f.filename) || DATA_NAME.test(f.filename) || DATA_EXT.test(f.filename);
+}
+
+/**
+ * A commit's lines of code. With its file list, data files are left out, and so is
+ * whatever the list doesn't reach (GitHub lists at most 3,000 files). A commit that
+ * still has more than `DUMP_LINES` is left out whole.
+ */
+export function countCommit(c: CommitLines, files: readonly FileLines[] | null): CountedCommit {
+  if (!files) return { authoredDate: c.authoredDate, additions: c.additions, deletions: c.deletions, leftOut: 0 };
+  let additions = 0;
+  let deletions = 0;
+  for (const f of files) {
+    if (isDataFile(f)) continue;
+    additions += f.additions;
+    deletions += f.deletions;
+  }
+  if (additions + deletions > DUMP_LINES) additions = deletions = 0;
+  return { authoredDate: c.authoredDate, additions, deletions, leftOut: c.additions + c.deletions - additions - deletions };
+}
+
+/** Lines per local day for one repository's counted commits. */
+export function lineDays(repo: string, commits: readonly CountedCommit[]): LineDay[] {
   const perDay = new Map<string, LineDay>();
   for (const c of commits) {
-    if (c.parents.totalCount > 1) continue;
     const date = localDate(c.authoredDate);
     let day = perDay.get(date);
-    if (!day) perDay.set(date, (day = { date, repo, commits: 0, additions: 0, deletions: 0 }));
+    if (!day) perDay.set(date, (day = { date, repo, commits: 0, additions: 0, deletions: 0, leftOut: 0 }));
     day.commits++;
     day.additions += c.additions;
     day.deletions += c.deletions;
+    day.leftOut += c.leftOut;
   }
   return [...perDay.values()];
 }
@@ -139,6 +197,7 @@ export interface RepoLines {
   commits: number;
   additions: number;
   deletions: number;
+  leftOut: number;
 }
 
 /** Sums line counts per repository, most lines changed first. */
@@ -146,10 +205,11 @@ export function linesByRepo(days: readonly LineDay[]): RepoLines[] {
   const totals = new Map<string, RepoLines>();
   for (const d of days) {
     let t = totals.get(d.repo);
-    if (!t) totals.set(d.repo, (t = { repo: d.repo, commits: 0, additions: 0, deletions: 0 }));
+    if (!t) totals.set(d.repo, (t = { repo: d.repo, commits: 0, additions: 0, deletions: 0, leftOut: 0 }));
     t.commits += d.commits;
     t.additions += d.additions;
     t.deletions += d.deletions;
+    t.leftOut += d.leftOut;
   }
   return [...totals.values()].sort((a, b) => b.additions + b.deletions - (a.additions + a.deletions));
 }

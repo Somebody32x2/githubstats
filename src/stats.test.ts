@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addDays, bucketKey, bucketRange } from './dates';
-import { countByBucket, histogram, lineDays, linesByRepo, MERGE_BINS, rangeFor, streaks, yearRows } from './stats';
+import { countByBucket, countCommit, histogram, lineDays, linesByRepo, MERGE_BINS, rangeFor, streaks, yearRows } from './stats';
 import type { Snapshot } from './types';
 
 const days = (from: string, counts: number[]) => counts.map((count, i) => ({ date: addDays(from, i), count }));
@@ -26,35 +26,60 @@ describe('streaks', () => {
 });
 
 describe('lines', () => {
-  const commit = (authoredDate: string, additions: number, deletions: number, parents = 1) => ({
-    authoredDate,
+  const commit = (additions: number, deletions: number) => ({
+    oid: 'abc',
+    authoredDate: '2025-03-01T12:00:00Z',
     additions,
     deletions,
-    parents: { totalCount: parents },
+    parents: { totalCount: 1 },
+  });
+  const file = (filename: string, additions: number, deletions = 0) => ({ filename, additions, deletions });
+
+  it('leaves data, lockfiles, vendored code and huge files out of a commit', () => {
+    const files = [
+      file('src/app.ts', 300, 20),
+      file('data/classes.json', 350_000),
+      file('package-lock.json', 4000, 3000),
+      file('public/vendor/lib.js', 900),
+      file('public/pdf.worker.js', 176_000),
+      file('styles.css', 80, 5),
+    ];
+    const c = commit(531_280, 3025);
+    expect(countCommit(c, files)).toEqual({ authoredDate: c.authoredDate, additions: 380, deletions: 25, leftOut: 531_280 + 3025 - 405 });
   });
 
-  it('sums commits per day and leaves merge commits out', () => {
+  it('counts a commit whole without its file list, and lines beyond the list as left out', () => {
+    expect(countCommit(commit(900, 50), null)).toMatchObject({ additions: 900, deletions: 50, leftOut: 0 });
+    expect(countCommit(commit(9000, 0), [file('src/a.ts', 1000)])).toMatchObject({ additions: 1000, deletions: 0, leftOut: 8000 });
+  });
+
+  it('leaves out a commit that imports a whole project in many small files', () => {
+    const files = Array.from({ length: 900 }, (_, i) => file(`skills/s${i}/index.js`, 200));
+    expect(countCommit(commit(180_000, 0), files)).toMatchObject({ additions: 0, deletions: 0, leftOut: 180_000 });
+    expect(countCommit(commit(18_000, 0), files.slice(0, 90))).toMatchObject({ additions: 18_000, leftOut: 0 });
+  });
+
+  it('sums commits per day', () => {
     const days = lineDays('me/app', [
-      commit('2025-03-01T12:00:00Z', 10, 2),
-      commit('2025-03-01T13:00:00Z', 5, 5),
-      commit('2025-03-01T14:00:00Z', 900, 400, 2),
-      commit('2025-03-02T12:00:00Z', 1, 0),
+      { authoredDate: '2025-03-01T12:00:00Z', additions: 10, deletions: 2, leftOut: 0 },
+      { authoredDate: '2025-03-01T13:00:00Z', additions: 5, deletions: 5, leftOut: 700 },
+      { authoredDate: '2025-03-02T12:00:00Z', additions: 1, deletions: 0, leftOut: 0 },
     ]);
     expect(days).toEqual([
-      { date: '2025-03-01', repo: 'me/app', commits: 2, additions: 15, deletions: 7 },
-      { date: '2025-03-02', repo: 'me/app', commits: 1, additions: 1, deletions: 0 },
+      { date: '2025-03-01', repo: 'me/app', commits: 2, additions: 15, deletions: 7, leftOut: 700 },
+      { date: '2025-03-02', repo: 'me/app', commits: 1, additions: 1, deletions: 0, leftOut: 0 },
     ]);
   });
 
   it('totals per repository, most lines changed first', () => {
     const repos = linesByRepo([
-      { date: '2025-03-01', repo: 'a/small', commits: 1, additions: 3, deletions: 1 },
-      { date: '2025-03-01', repo: 'b/big', commits: 2, additions: 1, deletions: 50 },
-      { date: '2025-03-02', repo: 'a/small', commits: 1, additions: 2, deletions: 0 },
+      { date: '2025-03-01', repo: 'a/small', commits: 1, additions: 3, deletions: 1, leftOut: 0 },
+      { date: '2025-03-01', repo: 'b/big', commits: 2, additions: 1, deletions: 50, leftOut: 9 },
+      { date: '2025-03-02', repo: 'a/small', commits: 1, additions: 2, deletions: 0, leftOut: 0 },
     ]);
     expect(repos).toEqual([
-      { repo: 'b/big', commits: 2, additions: 1, deletions: 50 },
-      { repo: 'a/small', commits: 2, additions: 5, deletions: 1 },
+      { repo: 'b/big', commits: 2, additions: 1, deletions: 50, leftOut: 9 },
+      { repo: 'a/small', commits: 2, additions: 5, deletions: 1, leftOut: 0 },
     ]);
   });
 });

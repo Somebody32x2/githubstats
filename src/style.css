@@ -1289,7 +1289,8 @@ tbody th {
   padding-inline: 10px;
 }
 
-th:has(> button) {
+th:has(> button),
+.num-table th:has(> button) {
   padding: 0;
 }
 

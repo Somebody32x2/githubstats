@@ -79,6 +79,8 @@ export interface LineDay {
   commits: number;
   additions: number;
   deletions: number;
+  /** Lines in data, lockfiles, generated and vendored files, not in `additions` or `deletions`. */
+  leftOut: number;
 }
 
 export interface Dated {
