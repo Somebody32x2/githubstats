@@ -143,11 +143,6 @@ export const isMerge = (c: CommitLines) => c.parents.totalCount > 1;
 const BULK_COMMIT_LINES = 1000;
 /** A single file changing this much in one commit is data, generated or vendored. */
 const BULK_FILE_LINES = 5000;
-/**
- * More code than this in one commit, after data is taken out, is an import or a
- * generated dump: a project copied in from elsewhere, a vendored library, built pages.
- */
-const DUMP_LINES = 20_000;
 const DATA_DIR = /(^|\/)(node_modules|vendor|third_party|dist|build|Pods|\.venv|venv|site-packages|__pycache__|generated)\//i;
 const DATA_NAME =
   /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.lock|Gemfile\.lock|composer\.lock|poetry\.lock|Pipfile\.lock|uv\.lock|go\.sum|Podfile\.lock|packages\.lock\.json|gradle\.lockfile)$/i;
@@ -161,8 +156,7 @@ export function isDataFile(f: FileLines): boolean {
 
 /**
  * A commit's lines of code. With its file list, data files are left out, and so is
- * whatever the list doesn't reach (GitHub lists at most 3,000 files). A commit that
- * still has more than `DUMP_LINES` is left out whole.
+ * whatever the list doesn't reach (GitHub lists at most 3,000 files).
  */
 export function countCommit(c: CommitLines, files: readonly FileLines[] | null): CountedCommit {
   if (!files) return { authoredDate: c.authoredDate, additions: c.additions, deletions: c.deletions, leftOut: 0 };
@@ -173,7 +167,6 @@ export function countCommit(c: CommitLines, files: readonly FileLines[] | null):
     additions += f.additions;
     deletions += f.deletions;
   }
-  if (additions + deletions > DUMP_LINES) additions = deletions = 0;
   return { authoredDate: c.authoredDate, additions, deletions, leftOut: c.additions + c.deletions - additions - deletions };
 }
 

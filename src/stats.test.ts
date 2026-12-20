@@ -53,10 +53,9 @@ describe('lines', () => {
     expect(countCommit(commit(9000, 0), [file('src/a.ts', 1000)])).toMatchObject({ additions: 1000, deletions: 0, leftOut: 8000 });
   });
 
-  it('leaves out a commit that imports a whole project in many small files', () => {
+  it('counts a whole project imported in one commit', () => {
     const files = Array.from({ length: 900 }, (_, i) => file(`skills/s${i}/index.js`, 200));
-    expect(countCommit(commit(180_000, 0), files)).toMatchObject({ additions: 0, deletions: 0, leftOut: 180_000 });
-    expect(countCommit(commit(18_000, 0), files.slice(0, 90))).toMatchObject({ additions: 18_000, leftOut: 0 });
+    expect(countCommit(commit(180_000, 0), files)).toMatchObject({ additions: 180_000, deletions: 0, leftOut: 0 });
   });
 
   it('sums commits per day', () => {
